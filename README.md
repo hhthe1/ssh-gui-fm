@@ -11,6 +11,9 @@
 
 前置：VS 2022 BuildTools（VCTools + Win11 SDK）、CMake ≥ 3.22、Ninja、vcpkg（`C:\vcpkg`）、Qt 6.11.3（`C:\Qt\6.11.3\msvc2022_64`）
 
+**一键脚本（推荐）**：`pwsh -File tools\build.ps1` —— 自动进入 MSVC x64 环境、清理 vcvars 注入的误导性 VCPKG_ROOT、用 vcpkg toolchain + Qt prefix 配置并构建、最后跑离屏冒烟（`-Configure` 强制重配置；`-NoSmoke` 跳过冒烟）。
+
+**手动步骤**：
 > **Qt 安装注意（2026-12-29 实测）**：Qt ≥ 6.10 变更了仓库结构，必须用 **aqt master 线**
 > （`pip install git+https://github.com/miurahr/aqtinstall.git`，本地为 3.3.1.dev180）。
 > 基础包 `aqt install-qt windows desktop 6.11.3 win64_msvc2022_64 --outputdir C:\Qt` 已含 qtbase+qtsvg；
