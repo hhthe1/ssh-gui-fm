@@ -1,6 +1,6 @@
 # Phase 1 施工日志
 
-> 日期：2026-12-29 ｜ 状态：T1.1 完成（本地 Windows 全链路 + 单元测试通过，云端验证见 §3）
+> 日期：2026-12-29 ｜ 状态：T1.1 完成（本地 Windows 全链路 + 13 单测通过；验收口径见 §1.4）
 > 规格依据：`c_gui_ssh_v2_1.md` §4（线程模型与架构红线）/ §7 Phase 1；前置：[phase0-施工日志.md](</C:/Users/Administrator/Desktop/sshManager/docs/phase0-施工日志.md>) §7 闭环签字
 
 ## 1. T1.1 — SessionThread 统一非阻塞事件循环核心骨架
@@ -42,7 +42,7 @@
   stop_cancels_pending_tasks / dopoll_fatal_error_fails_pending /
   aio_retry_same_handle_on_again / aio_retry_null_handle_refused /
   aio_retry_error_propagates / lifecycle_guards
-- 云端：ci.yml 共享步骤已含 ctest，随本次推送在 Linux/macOS 验证（Windows 按需）。
+- **验收口径（2026-12-29 领导决定）：以本地 Windows 跑通为准，暂不要求 mac/Linux 云端绿灯。** 随 T1.1 推送的云端 run 52515086552 Linux/macOS 失败（未深究；此前 T1.1 之前的 run 52514388750 双绿，说明失败由 T1.1 变更引入，疑似新增 ctest 步骤或平台差异，后续需要云端绿灯时再排查）。ci.yml 共享步骤已含 `Unit tests (ctest)`，Windows 云端保持按需触发。
 
 ### 1.5 遗留与下一步
 
