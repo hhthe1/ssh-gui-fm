@@ -7,8 +7,12 @@ on:
   workflow_dispatch:
 
 env:
-  # 与本地 Phase 0 锁定版本保持一致（aqtinstall 安装完成后按实际版本更新）
-  QT_VERSION: "6.11.1"
+  # 与本地 Phase 0 实锁版本一致（2026-12-29 验证）
+  QT_VERSION: "6.11.3"
+  # Qt>=6.10 变更仓库结构（Updates.xml 移入 kit 子目录），release 版 aqt 3.3.0 无法解析，
+  # 必须使用 aqt master 线（>=3.3.1.dev0）。若首次 CI 运行失败，回退方案：
+  # pip install git+https://github.com/miurahr/aqtinstall.git && python -m aqt install-qt ...
+  AQT_VERSION: ">=3.3.1.dev0,<4"
 
 jobs:
   build:
@@ -43,7 +47,11 @@ jobs:
         with:
           version: ${{ env.QT_VERSION }}
           arch: ${{ matrix.qt_arch }}
-          modules: qtsvg qtimageformats
+          # 注意：Qt>=6.10 新结构中 qtsvg 已并入基础 kit 包，列入 modules 会报
+          # "The packages ['qtsvg'] were not found" —— 只装额外插件
+          modules: qtimageformats
+          aqtversion: ${{ env.AQT_VERSION }}
+          cache: true
 
       - name: Set up MSVC (Windows)
         if: runner.os == 'Windows'

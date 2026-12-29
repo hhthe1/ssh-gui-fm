@@ -1,4 +1,4 @@
-﻿# ssh-gui-fm
+# ssh-gui-fm
 
 跨平台（Windows / macOS / Linux）**原生 SSH 远程文件管理器**——纯 C++20 + Qt 6 Widgets + libssh，
 定位 WinSCP / Transmit / ForkLift 的现代开源替代品。纯本地运行，严禁在远程服务器安装任何 agent。
@@ -9,14 +9,19 @@
 
 ## 构建（Windows）
 
-前置：VS 2022 BuildTools（VCTools + Win11 SDK）、CMake ≥ 3.22、Ninja、vcpkg（`C:\vcpkg`）、Qt 6.10/6.11（aqtinstall，装于 `C:\Qt`）
+前置：VS 2022 BuildTools（VCTools + Win11 SDK）、CMake ≥ 3.22、Ninja、vcpkg（`C:\vcpkg`）、Qt 6.11.3（`C:\Qt\6.11.3\msvc2022_64`）
+
+> **Qt 安装注意（2026-12-29 实测）**：Qt ≥ 6.10 变更了仓库结构，必须用 **aqt master 线**
+> （`pip install git+https://github.com/miurahr/aqtinstall.git`，本地为 3.3.1.dev180）。
+> 基础包 `aqt install-qt windows desktop 6.11.3 win64_msvc2022_64 --outputdir C:\Qt` 已含 qtbase+qtsvg；
+> 插件用 `--modules qtimageformats` 追加，**勿在 modules 中列 qtsvg**（新结构中会报包未找到）。
 
 ```powershell
 # 1) 安装非 Qt 依赖（vcpkg manifest 模式）
 C:\vcpkg\vcpkg.exe install
 
 # 2) 配置 + 构建（需在 VS 开发者环境中，或先 call vcvars64.bat）
-cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=C:\vcpkg\scripts\buildsystems\vcpkg.cmake -DCMAKE_PREFIX_PATH=C:\Qt\<版本>\msvc2022_64
+cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=C:\vcpkg\scripts\buildsystems\vcpkg.cmake -DCMAKE_PREFIX_PATH=C:\Qt\6.11.3\msvc2022_64
 cmake --build build
 
 # 3) 离屏冒烟运行

@@ -9,3 +9,6 @@ CMakeUserPresets.json
 *.user.*
 *.orig
 *.rej
+vcpkg_installed/
+aqtinstall.log
+*.log
