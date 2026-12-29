@@ -1,6 +1,6 @@
 # Phase 1 施工日志
 
-> 日期：2026-12-29 ｜ 状态：T1.1 签字；**T1.2 完成报验**（本地 Windows 构建 /W4 零新告警 + 单测 20/20 + 真实 sshd 集成三场景全过，见 §2）；验收口径见 §1.4
+> 日期：2026-12-29 ｜ 状态：T1.1 签字；T1.2 签字；**T1.3 完成报验**（本地 Windows 构建 /W4 零新告警 + 单测 31/31×3 轮 + 真实 sshd 双 IT 绿灯，见 §3）；验收口径见 §1.4
 > 规格依据：`c_gui_ssh_v2_1.md` §4（线程模型与架构红线）/ §7 Phase 1；前置：[phase0-施工日志.md](</C:/Users/Administrator/Desktop/sshManager/docs/phase0-施工日志.md>) §7 闭环签字
 
 ## 1. T1.1 — SessionThread 统一非阻塞事件循环核心骨架
@@ -135,6 +135,59 @@
 ### 2.6 遗留与下一步
 
 - Windows SSH Agent（Pageant/命名管道）实测属 Phase 2 Spike（R3）；当前 auto 路径对其失败静默降级。
-- 保活（§2.2 勘误 3）T1.3+ 接线。
+- 保活（§2.2 勘误 3）T1.3+ 接线。→ **已在 T1.3 落地**（§3.1）。
 - 下一步 **T1.3**：SFTP 基础操作（list/stat/mkdir/rename/delete/chmod，控制队列串行 +
-  两参 `sftp_new_channel(session, channel)` 短事务创建，phase0 §7 勘误落地）。
+  两参 `sftp_new_channel(session, channel)` 短事务创建，phase0 §7 勘误落地）。→ **已完成**（§3）。
+
+---
+
+## 3. T1.3 — SFTP 基础操作 + 空闲保活接线（完成报验）
+
+### 3.1 交付物
+
+| 文件 | 内容 |
+|------|------|
+| `src/core/sftp/sftp_handles.hpp` | SftpSessionGuard（sftp_free，**连带 channel**）/ SftpFileGuard（sftp_close）/ SftpDirGuard（sftp_closedir）/ SftpAttributesGuard（sftp_attributes_free）RAII，可移动 |
+| `src/core/sftp/sftp_client.hpp/.cpp` | SftpClient：create（runBlocking 短事务内 channel → request_sftp → 两参 sftp_new_channel → sftp_init）+ listDir/stat/lstat/readlink/mkdir/mkdirAll/rename(overwrite)/removeFile/removeDir/removeRecursive/chmod(setstat)/symlink/writeFile；纯函数：toDisplayUtf8/joinRemotePath/parentPathOf/entryFromAttributes/renameTargetActionFor/sftpErrorText |
+| `src/core/ssh/session_thread.hpp/.cpp` | **空闲保活接线**：KeepaliveTimer（惰性首锚、时钟可注入）+ SessionThread 循环每轮 maybeSendKeepalive（周期 ssh_send_ignore，默认 30s，0=关闭）；Options.keepaliveIntervalSec |
+| `tests/core/test_sftp_client.cpp` | 11 个新用例（路径规范化、UTF-8 清洗含过long向量、条目映射/软链接判定、rename 预删除决策、保活触发时机、守卫 nullptr/移动语义） |
+| `tests/integration/test_sftp_operations.cpp` | 真实 sshd SFTP 全链路 IT（-DSSHFM_IT_TESTS=ON 门控，缺环境 SKIP+exit 0） |
+| `tests/harness/test_harness.hpp` | 逐用例 flush 的 [RUN]/[PASS] 输出（崩溃定位用，本次事故中证实关键） |
+
+### 3.2 设计要点
+
+1. **创建序列（两参勘误落地）**：`ssh_channel_new → ssh_channel_open_session → ssh_channel_request_sftp → sftp_new_channel(session, channel) → sftp_init`，全程在 `SessionContext::runBlocking()` 短事务内。**channel 所有权移交 sftp**（0.12.2 源码实证：sftp_free 内部 ssh_channel_free）——创建失败路径才自行 ssh_channel_free，杜绝双重释放。
+2. **串行调度**：所有 SFTP 元数据操作 = 一个 `SessionThread::post(TaskPriority::Control, ...)` 任务，任务体内 `ctx.runBlocking([...]{ return client.op(...); })`（sftp_* 要求阻塞态 + Control 任务循环线程串行 → 跨任务共享 client 无需加锁）。
+3. **条目模型**：RemoteFileEntry 同时保留 `rawName`（原始字节，所有 SFTP 请求只用它）与 `displayName`（UTF-8 有损清洗：非法/过long/代理区/截断 → U+FFFD，仅 UI 用）；size/mtime64(回退32位)/permissions(原始字 + permissionBits() 屏蔽 S_IF*)/uid/gid/owner/group/type。
+4. **软链接安全红线**：readdir 的 type 即 lstat 语义；listDir 对 SYMLINK 条目尽力解析（readlink + stat 目标）→ linkTarget/linkDangling（NO_SUCH_FILE/NO_SUCH_PATH）/linkTargetIsDir，解析失败不使整次 listDir 失败；**removeRecursive 对软链接（含目录软链接）一律 sftp_unlink，严禁递归进入目标**；深度上限 64。
+5. **rename overwrite**：SFTP v3 无协议级标志（LIBSFTP_VERSION=3）→ overwrite=true 时客户端 lstat 目标（不跟随软链接）：目录→rmdir、文件/软链接→unlink，再重试 rename。overwrite=false 且目标存在时的行为属服务器相关，不做断言。
+6. **chmod**：sftp_setstat + SSH_FILEXFER_ATTR_PERMISSIONS（跟随软链接改目标，POSIX chmod 语义；lsetstat 暂不需要）。
+7. **保活**：KeepaliveTimer 首调惰性锚定（防 steady_clock 大基数首轮即触发）；循环每轮检查，到期 ssh_send_ignore（SSH_AGAIN 不推进时钟下轮重试；OK/ERROR 推进防紧循环）。**勘误**：0.12.2 无流量计数器，「N 秒无包收发」退化为周期发送（目的不变：防网关空闲掐断）；markActivity 预留真实信号接入。
+
+### 3.3 本任务新勘误（libssh 0.12.2 / 环境实测）
+
+1. **`ssh_disconnect` 释放 session 全部 channel（P0 级生命周期红线）**：源码实证 client.c——disconnect 循环 `ssh_channel_do_free` 所有 channel 并移出列表；此后 `sftp_free` 仍会对悬空 channel 执行 ssh_channel_send_eof/ssh_channel_free → **use-after-free（AV，本任务 IT 实测复现）**。正确顺序：**stop 事件循环 → sftp_free → ssh_disconnect → ssh_free**。已写入 SftpClient 头注释 + IT teardown（修复后复验通过）。
+2. **Windows OpenSSH sftp 不支持 SSH_FXP_SYMLINK**：sftp_symlink 返回 "no such file" → IT 软链接场景自动 SKIP（1 skip，其余全过）。软链接红线逻辑由单测覆盖（removeRecursive 类型分支 + renameTargetActionFor(SYMLINK)→unlink）；活体验证留待 Linux 环境（如有）。
+3. `ssh_channel_request_sftp` 在 0.12.2 存在（libssh.h 实测）；sftp_new_channel 文档要求 channel「subsystem already allocated」→ 创建序列必须先 request_sftp。
+
+### 3.4 构建工程事故复盘（T1.3 开发期，0xC0000409 fastfail）
+
+**现象**：T1.3 全量单测 exe 启动即崩（无任何输出），固定偏移 0x21301；最小化探针/IT exe 均正常；git stash 回退 T1.2 状态后同一套件 20/20 正常。
+**定位**：WER 事件日志偏移 + .pdata 函数边界 + capstone 反汇编 → 0x21301 为 UCRT `__fastfail` 实现（IsProcessorFeaturePresent(**PF_FASTFAIL_AVAILABLE=23**) 分支 + `int 0x29`）→ 进程主动 fastfail（栈/堆破坏类）。
+**根因**：**git stash/pop 往返后 ninja 增量依赖跟踪漏重建**——`test_sshd_connect.cpp.obj`（20:19:56）旧于 `session_thread.hpp`（20:20:10，pop 恢复的新 mtime），旧布局目标文件（SessionThread 无 keepalive_ 成员）与新 core 库链接 → 栈上构造尺寸/成员偏移错配 → 栈破坏 fastfail。
+**处置**：wipe build 目录全量重建后稳定（31/31 × 3 轮）。**规则：stash/分支切换后必须清理受影响目标再构建**（CI 每次干净 checkout，不受影响）。教训：测试框架已加逐用例 flush，此类「无输出崩溃」可直接定位到用例。
+**附带收获**：新单测当场捕获一个真 bug——toDisplayUtf8 的 validUtf8Sequence 误对前导字节低位做零检查（UTF-8 前导字节低位是数据位），合法 3 字节序列被判非法；已改为纯码点范围拒绝（过long/代理区/超范围），并补过long（C0 80/E0 80 80/F0 80 80 80）与合法 2 字节测试向量。
+
+### 3.5 验证记录（2026-12-29 本地 Windows，验收口径见 §1.4）
+
+1. **构建**：`tools/build.ps1` 全量 **BUILD OK** + 离屏冒烟 **exit 0**，/W4 **零新告警**。
+2. **单元测试**：**31/31 PASS × 3 轮稳定**（T1.1 13 + T1.2 7 + T1.3 11）；`ctest --test-dir build` **3/3**（IT 目标缺环境自跳过）。
+3. **真实 sshd 集成**（本机回环，环境见 §2.5）：
+   - `it-sshd-connect`：**PASS**（TOFU 首跑 → 写 known_hosts → 认证 → adoptBlockingSession → 事件环 → 活会话短阻塞事务开 channel → 干净断开）；
+   - `it-sftp-operations`：**PASS（1 skip）**——mkdirAll 多级 + 逐级 lstat 校验；writeFile+stat/lstat（size/type/mtime）；listDir 条目属性；rename overwrite（目标存在 → lstat+预删除+rename 路径实测）；chmod 0600（setstat → stat 回读一致）；**removeRecursive 软链接安全**（树内目录软链接被 unlink、**树外目标目录及 marker 文件完好**）；**保活实发**（interval=1s，中段空转 >2s，ssh_send_ignore 触发 ≥2 次后连接仍存活）；teardown 按 §3.3 勘误 1 顺序（修复前 AV、修复后复验）；软链接创建场景 SKIP（Windows OpenSSH 不支持，§3.3 勘误 2）。
+
+### 3.6 遗留与下一步
+
+- 软链接活体验证留待 Linux 环境（Windows OpenSSH 不支持 symlink 请求）。
+- `writeFile` 仅为测试/基础支持；传输流水线（aio 滑窗 + 动态块大小）属 T2.5，复用 `waitAioWithRetry`。
+- 下一步 **T1.4**：RemoteFsModel（扁平 QAbstractItemModel + 分批插入 + raw_name 原始字节保留）。

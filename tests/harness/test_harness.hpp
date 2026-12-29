@@ -45,18 +45,20 @@ inline int runAll() {
     int passed = 0;
     int failed = 0;
     for (const Case& c : registry()) {
+        std::cout << "[RUN ] " << c.name << std::flush;  // 逐用例 flush：崩溃定位用
         try {
             c.fn();
-            std::cout << "[PASS] " << c.name << '\n';
+            std::cout << "\r[PASS] " << c.name << '\n' << std::flush;
             ++passed;
         } catch (const Failure& f) {
-            std::cout << "[FAIL] " << c.name << ": " << f.message << '\n';
+            std::cout << "\r[FAIL] " << c.name << ": " << f.message << '\n' << std::flush;
             ++failed;
         } catch (const std::exception& e) {
-            std::cout << "[FAIL] " << c.name << ": unexpected exception: " << e.what() << '\n';
+            std::cout << "\r[FAIL] " << c.name << ": unexpected exception: " << e.what() << '\n'
+                      << std::flush;
             ++failed;
         } catch (...) {
-            std::cout << "[FAIL] " << c.name << ": unknown exception\n";
+            std::cout << "\r[FAIL] " << c.name << ": unknown exception\n" << std::flush;
             ++failed;
         }
     }

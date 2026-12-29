@@ -4,7 +4,8 @@
 add_library(ssh_gui_fm_core STATIC
     deps_probe.cpp
     ssh/session_thread.cpp
-    ssh/session_opener.cpp)
+    ssh/session_opener.cpp
+    sftp/sftp_client.cpp)
 add_library(ssh_gui_fm::core ALIAS ssh_gui_fm_core)
 
 target_include_directories(ssh_gui_fm_core PUBLIC

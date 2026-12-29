@@ -1,10 +1,41 @@
 #include "core/ssh/session_thread.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <exception>
 #include <vector>
 
 namespace sshfm::core::ssh {
+
+// ----------------------------- KeepaliveTimer -----------------------------
+
+int64_t KeepaliveTimer::defaultNowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+bool KeepaliveTimer::shouldSend(int64_t nowMs) {
+    if (!started_) {
+        lastSendMs_ = nowMs;  // 首调锚定：避免 steady_clock 大基数首轮即触发
+        started_ = true;
+        return false;
+    }
+    if (intervalSec_ <= 0) {
+        return false;
+    }
+    return nowMs - lastSendMs_ >= static_cast<int64_t>(intervalSec_) * 1000;
+}
+
+void KeepaliveTimer::markSent(int64_t nowMs) {
+    lastSendMs_ = nowMs;
+    started_ = true;
+}
+
+void KeepaliveTimer::markActivity(int64_t nowMs) {
+    lastSendMs_ = nowMs;
+    started_ = true;
+}
 
 // ============================ LibsshEventLoop ============================
 
@@ -70,6 +101,7 @@ TaskStatus SessionContext::requestAuth(const AuthRequest& request, AuthResponse&
 
 SessionThread::SessionThread(Options options) : options_(std::move(options)) {
     dopollMs_ = std::clamp(options_.dopollTimeoutMs, 1, kMaxDopollMs);
+    keepalive_.setIntervalSec(options_.keepaliveIntervalSec);
 }
 
 SessionThread::~SessionThread() { stop(); }
@@ -214,6 +246,24 @@ void SessionThread::yieldOnce() {
     yielding_.store(false);
 }
 
+void SessionThread::maybeSendKeepalive() {
+    // T1.3 空闲保活：周期 ssh_send_ignore（0.12.2 无流量计数器，退化周期发送；
+    // 见 KeepaliveTimer 注释）。仅在循环线程执行（libssh 单线程铁律）。
+    if (options_.keepaliveIntervalSec <= 0 || session_ == nullptr || backend_ == nullptr) {
+        return;
+    }
+    const int64_t now = keepalive_.now();
+    if (!keepalive_.shouldSend(now)) {
+        return;
+    }
+    const int rc = ssh_send_ignore(session_, "");
+    if (rc == SSH_AGAIN) {
+        return;  // 发送缓冲满：不推进时钟，下一轮重试
+    }
+    // SSH_OK / SSH_ERROR：推进时钟避免紧循环重试（session 死亡由 dopoll 致命检测兜底）
+    keepalive_.markSent(now);
+}
+
 TaskStatus SessionThread::requestAuthImpl(const AuthRequest& request, AuthResponse& responseOut) {
     if (!options_.authDispatcher) {
         return TaskStatus::timeout();  // 无 UI 桥：立即超时（调用方可降级处理）
@@ -236,6 +286,7 @@ void SessionThread::runLoop() {
             break;
         }
         runOneSlice();
+        maybeSendKeepalive();
     }
     // 正常停止路径：未执行任务全部 Cancelled（已出队执行的任务不受影响）
     drainPending(TaskStatus::cancelled());

@@ -222,12 +222,49 @@ TaskStatus waitAioWithRetry(void* handle, WaitFn&& waitFn, YieldFn&& yieldFn) {
 
 // ============================== SessionThread ==============================
 
+// --------------------------- 空闲保活计时（T1.3） ---------------------------
+// 纯逻辑、时钟可注入（单测「保活触发时机」）。
+// 勘误背景：libssh 0.12.2 无 SSH_OPTIONS_SERVER_ALIVE_* 选项（规格书 §5.2 保活
+// 条款失效），也不暴露流量计数器 → 「N 秒无包收发」无法精确检测，退化为
+// **周期发送** ssh_send_ignore（默认 30s）。目的不变：防网关空闲掐断。
+// markActivity 预留给未来真实流量信号接入（接入后语义升级为真·空闲检测）。
+class KeepaliveTimer {
+public:
+    using NowMs = std::function<int64_t()>;
+
+    KeepaliveTimer() = default;
+    explicit KeepaliveTimer(int intervalSec) : intervalSec_(intervalSec) {}
+
+    void setIntervalSec(int sec) { intervalSec_ = sec; }
+    int intervalSec() const { return intervalSec_; }
+
+    static int64_t defaultNowMs();
+    int64_t now() const { return nowFn_ ? nowFn_() : defaultNowMs(); }
+
+    /// 首次调用锚定时钟并返回 false（避免 steady_clock 大基数导致首轮即触发）。
+    /// intervalSec <= 0 → 恒 false（保活关闭）。非 const：首调惰性锚定。
+    bool shouldSend(int64_t nowMs);
+
+    void markSent(int64_t nowMs);
+    /// 预留：真实流量信号接入时重置计时（当前未接线，见类注释勘误）
+    void markActivity(int64_t nowMs);
+
+private:
+    int intervalSec_ = 30;
+    int64_t lastSendMs_ = 0;
+    bool started_ = false;
+    NowMs nowFn_;
+};
+
 class SessionThread {
 public:
     struct Options {
         int dopollTimeoutMs = 20;         // 每轮 dopoll 超时；钳制到 [1, kMaxDopollMs]
         long long authTimeoutMs = -1;     // 认证等待超时；-1 = 无限
         AuthDispatcher authDispatcher;    // 空 = 无 UI 桥
+        // 空闲保活（T1.3）：周期 ssh_send_ignore 间隔秒数；0 = 关闭。
+        // 注：0.12.2 无流量计数器，「无包收发」退化为周期发送（见 KeepaliveTimer 注释）
+        int keepaliveIntervalSec = 30;
     };
 
     static constexpr int kMaxDopollMs = 20;  // 规格书 §4：dopoll(event, ≤20ms)
@@ -292,6 +329,7 @@ private:
     std::function<void()> dequeueFront(TaskPriority priority);
     void runControlBurst();       // 排干全部 Control（FIFO）
     void runOneSlice();           // 控制 burst + 至多 1 个 Normal
+    void maybeSendKeepalive();    // 周期保活（T1.3；session 为空/关闭时跳过）
     void drainPending(TaskStatus status);  // 排干两队列并以 status 落定
     void runLoop();
     void yieldOnce();             // yieldToEventLoop 的实现（防递归）
@@ -315,6 +353,7 @@ private:
     std::deque<QueuedTask> controlQueue_;
     std::deque<QueuedTask> normalQueue_;
     std::uint64_t nextSeq_ = 0;
+    KeepaliveTimer keepalive_;
 
     friend class SessionContext;
 };
