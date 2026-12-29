@@ -26,6 +26,34 @@ endif()
 
 add_test(NAME core-session-thread COMMAND sshfm-core-tests)
 
+# ---- Qt 模型测试（Phase 1 T1.4；经 ssh_gui_fm::ui 传递 Qt6::Core 与 core，
+#      不污染纯 C++ 的 sshfm-core-tests；模型无 QWidget/QApplication 依赖）----
+if(TARGET Qt6::Core)
+    add_executable(sshfm-qt-model-tests
+        qt/test_remote_fs_model.cpp)
+    target_include_directories(sshfm-qt-model-tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}          # harness/test_harness.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/..)      # src/ 为根（ui/models/...、core/...）
+    target_link_libraries(sshfm-qt-model-tests PRIVATE
+        ssh_gui_fm::ui)  # PUBLIC 传递 Qt6::Core/Gui/Widgets + core + moc 产物
+    target_compile_features(sshfm-qt-model-tests PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(sshfm-qt-model-tests PRIVATE /utf-8)
+    endif()
+    add_test(NAME qt-remote-fs-model COMMAND sshfm-qt-model-tests)
+    # 测试运行期需要 Qt DLL 在 PATH（主程序冒烟由 build.ps1 注入；ctest/手动运行
+    # 经测试属性 ENVIRONMENT 自包含）。vcpkg 侧 DLL（ssh.dll 等）由 applocal-deps
+    # 自动复制到 exe 同目录。
+    if(WIN32 AND TARGET Qt6::Core)
+        get_target_property(_qt6_core_loc Qt6::Core IMPORTED_LOCATION)
+        if(_qt6_core_loc)
+            get_filename_component(_qt_bin_dir "${_qt6_core_loc}" DIRECTORY)
+            set_tests_properties(qt-remote-fs-model PROPERTIES
+                ENVIRONMENT "PATH=${_qt_bin_dir};$ENV{PATH}")
+        endif()
+    endif()
+endif()
+
 # ---- 集成测试（真实 sshd 全链路；默认关闭，非 CTest 门禁）----
 # 运行方式见 tests/integration/test_sshd_connect.cpp 头注释（环境变量驱动，
 # 缺省环境时 SKIP + exit 0）。开启：cmake -DSSHFM_IT_TESTS=ON ...

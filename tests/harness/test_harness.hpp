@@ -15,9 +15,18 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace testharness {
+
+namespace detail {
+template <typename T, typename = void>
+struct IsStreamable : std::false_type {};
+template <typename T>
+struct IsStreamable<T, std::void_t<decltype(std::declval<std::ostringstream&>()
+                                           << std::declval<const T&>())>> : std::true_type {};
+} // namespace detail
 
 struct Failure : std::exception {
     std::string message;
@@ -89,6 +98,12 @@ inline int runAll() {
         if (!(th_a == th_b)) {                                                                \
             std::ostringstream th_os;                                                         \
             th_os << __FILE__ << ":" << __LINE__ << " CHECK_EQ(" #a ", " #b ")";              \
+            if constexpr (::testharness::detail::IsStreamable<decltype(th_a)>::value) {       \
+                th_os << " | left=" << th_a;                                                  \
+            }                                                                                \
+            if constexpr (::testharness::detail::IsStreamable<decltype(th_b)>::value) {       \
+                th_os << " | right=" << th_b;                                                 \
+            }                                                                                \
             throw ::testharness::Failure(th_os.str());                                        \
         }                                                                                     \
     } while (false)

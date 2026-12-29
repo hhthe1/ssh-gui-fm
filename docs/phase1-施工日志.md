@@ -1,6 +1,6 @@
 # Phase 1 施工日志
 
-> 日期：2026-12-29 ｜ 状态：T1.1 签字；T1.2 签字；**T1.3 完成报验**（本地 Windows 构建 /W4 零新告警 + 单测 31/31×3 轮 + 真实 sshd 双 IT 绿灯，见 §3）；验收口径见 §1.4
+> 日期：2026-12-29 ｜ 状态：T1.1 签字；T1.2 签字；T1.3 签字；**T1.4 完成报验**（本地 Windows 构建 /W4 零新告警 + 冒烟 exit 0 + core 单测 31/31 + Qt 模型测试 6/6，见 §4）；验收口径见 §1.4
 > 规格依据：`c_gui_ssh_v2_1.md` §4（线程模型与架构红线）/ §7 Phase 1；前置：[phase0-施工日志.md](</C:/Users/Administrator/Desktop/sshManager/docs/phase0-施工日志.md>) §7 闭环签字
 
 ## 1. T1.1 — SessionThread 统一非阻塞事件循环核心骨架
@@ -190,4 +190,50 @@
 
 - 软链接活体验证留待 Linux 环境（Windows OpenSSH 不支持 symlink 请求）。
 - `writeFile` 仅为测试/基础支持；传输流水线（aio 滑窗 + 动态块大小）属 T2.5，复用 `waitAioWithRetry`。
-- 下一步 **T1.4**：RemoteFsModel（扁平 QAbstractItemModel + 分批插入 + raw_name 原始字节保留）。
+- 下一步 **T1.4**：RemoteFsModel（扁平 QAbstractItemModel + 分批插入 + raw_name 原始字节保留）。→ **已完成**（§4）。
+
+---
+
+## 4. T1.4 — RemoteFsModel 远程文件列表数据模型（完成报验）
+
+### 4.1 交付物
+
+| 文件 | 内容 |
+|------|------|
+| `src/ui/models/remote_fs_model.hpp/.cpp` | RemoteFsModel：扁平 QAbstractItemModel（**禁 QStandardItemModel**）；连续 `std::vector<RemoteFileEntry>` 存储；`appendEntries` 分批增量插入（beginInsertRows/endInsertRows 单包裹整批，建议批 1,000~2,000）；`setPath` 重置 + 可选 ".." 导航项（非根路径首行）；5 列（名称/大小/修改时间/权限/属主属组）+ 8 个自定义 Role + DecorationRole 主题图标名 + formatSize/formatPermissions 纯函数 + `joinCurrentPath`（操作路径拼接唯一合法入口） |
+| `src/ui/models/remote_fs_proxy_model.hpp/.cpp` | RemoteFsProxyModel：目录优先；**".." 方向感知钉顶**（升降序均首行）；大小/时间/权限数值排序（非字符串）+ 名称原始字节字典序；数值相等名称 tie-break；`setFilterText` 即时名称过滤（".." 永保留）；`setSortColumn` 为视图层唯一排序接入口（跟踪列号与方向） |
+| `tests/qt/test_remote_fs_model.cpp` | 6 个用例（纯 Qt6::Core 可运行，无 QApplication）：10 万条目分批压测、非法 UTF-8 rawName 往返保真、".."+目录优先+数值排序、软链接/悬空展示属性、属主回退/格式化/列头、名称过滤 |
+| `tests/CMakeLists.txt` | 新目标 `sshfm-qt-model-tests`（经 ssh_gui_fm::ui 传递 Qt6::Core + core，**不污染纯 C++ sshfm-core-tests**）；测试属性 ENVIRONMENT 注入 Qt bin 到 PATH（configure 期 IMPORTED_LOCATION 解析，ctest 自包含） |
+| `tests/harness/test_harness.hpp` | TH_CHECK_EQ 失败时打印可流化操作数值（`if constexpr` IsStreamable）——本任务排序疑云的定位利器 |
+
+### 4.2 设计要点（对照领导指令）
+
+1. **rawName 保真红线**：RawNameRole 返回 `QByteArray(rawName.data(), size)` 字节级保真（非法 UTF-8 单测验证）；所有操作路径 = `model.joinCurrentPath(RawNameRole)`；**FullPathRole 仅展示**（QString 无法承载任意字节），不承担操作语义——头文件红线注释固化。
+2. **展示列**：名称（displayName 清洗文本 + DecorationRole 图标名 go-up/folder/file/symlink/symlink-dangling——模型只产 Qt6::Core，QIcon::fromTheme 映射留 T1.5 视图层）；大小（formatSize 1024 进制 1 位小数，目录 "-"）；修改时间（yyyy-MM-dd hh:mm）；权限（drwxr-xr-x 式类型字符+rwx，PermissionsRole 返回 0o7777 数值）；属主/属组（**v3 空字符串回退 uid:gid**）。
+3. **数值 Role 与列无关**：SizeBytesRole/MtimeRole/PermissionsRole 按条目返回（任意列索引可查）——代理模型以列 0 索引查询数值时不会落空。
+4. **排序**：lessThan 升序语义（降序翻转由基类负责）；".."" 钉顶规则**方向感知**（见 §4.3-3）；数值键相等 → 名称字节序 tie-break（全序确定性）。
+
+### 4.3 本任务新发现/勘误（Qt 6.11.3 实测）
+
+1. **`beginInsertRows` 返回 void**（Qt5 的 bool 返回值已移除）——编译期 C2171 捕获，已按 Qt6 语义调用。
+2. **`invalidateFilter()` 已弃用**（C4996）→ `beginFilterChange()/endFilterChange(Direction::Both)` 包裹过滤状态变更（Qt 6.11 头文件实证的替代 API）。
+3. **QSortFilterProxyModel 降序机制 = 参数交换或结果取反**（两种机制推导一致）——".." 钉顶规则必须随跟踪的 `sortOrder_` 返回（升序 `lUp` / 降序 `rUp`）。**反例实证**：「一方为 up 恒 true」会同时使 lessThan(up,n) 与 lessThan(n,up) 为 true → 破坏严格弱序 → stable_sort 结果不定（调试输出实证 ".." 随机落位）。代理不公开当前排序列/方向 → `setSortColumn` 跟踪并作为视图层唯一接入口（T1.5 表头排序必须经此，直接调基类 sort() 会绕过跟踪）。
+4. **数值排序 tie 必须名称 tie-break**：否则 stable_sort 保持源序，同秒 mtime/同大小条目顺序随服务端 readdir 漂移（单测捕获：mtime 场景文件组保持源序而非确定序）。
+5. **QSortFilterProxyModel 在 Qt 6.11 归属 QtCore**（非 QtWidgets）——`<QSortFilterProxyModel>` 包含路径无碍，测试目标链接 Qt6::Core 即足。
+6. **测试运行期 Qt DLL**：0xC0000135（DLL 缺失）→ ctest 测试属性 ENVIRONMENT 注入 Qt bin（vcpkg 侧 DLL 由 applocal-deps 自动复制 exe 同目录）。
+
+### 4.4 验证记录（2026-12-29 本地 Windows，验收口径见 §1.4）
+
+1. **构建**：`tools/build.ps1` 全量 **BUILD OK** + 离屏冒烟 **exit 0**，/W4 **零新告警**。
+2. **测试**：`ctest --test-dir build` **4/4**；core 单测 **31/31**（T1.1~T1.3 回归）；**Qt 模型测试 6/6**：
+   - 10 万条目分批插入（100 批 × 1,000）：**19 ms**，增量 rowsInserted 信号计数 = 100（非 reset），末条 RawNameRole 可达；
+   - 非法 UTF-8 rawName（孤立续字节 0x80）：RawNameRole 字节级保真 + joinCurrentPath 原始字节拼接 + 展示名 U+FFFD 清洗；
+   - ".." 升/降序钉顶 + 目录优先 + 大小数值序（2<10<100，字符串序会误排）+ 时间数值序 + tie-break；
+   - 软链接/悬空链接展示属性（symlink/symlink-dangling/folder/file/go-up）；
+   - 属主回退（"1000:100"）、formatSize/formatPermissions、5 列列头、名称过滤（大小写不敏感 + ".." 永保留）。
+3. 真实 sshd 双 IT 回归通过（缺环境自跳过，ctest 4/4 含之）。
+
+### 4.5 遗留与下一步
+
+- 视图层接线属 **T1.5**：表头排序经 `setSortColumn`、DecorationRole → QIcon::fromTheme、导航驱动 `setPath`/`appendEntries`（SftpClient listDir → 分批投喂，批 1,000~2,000）、".." 激活走 `parentPathOf(currentPathRaw)`。
+- 下一步 **T1.5**：主窗口（单栏文件视图 + 面包屑 + 连接流程接线 + 右键菜单/快捷键）。
