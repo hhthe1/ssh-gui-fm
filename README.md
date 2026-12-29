@@ -4,7 +4,7 @@
 
 - **当前版本**：`v0.1.0`
 - **当前平台**：Windows 10 / 11 x64（核心层 `src/core` 零 Qt 依赖，保留跨平台演进架构）
-- **许可证**：MIT Non-Commercial (MIT-NC) —— 见 [LICENSE](LICENSE)（仅限非商业用途；商业使用需联系版权方授权）
+- **许可证**：[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE) — **MIT + No Capture License (`MITNC-1.1`)**，见 [LICENSE](LICENSE)（允许商用、修改与分发；仅排除符合条款所列行为的 AI 实验室，并保留 EU 2019/790 Art. 4(3) TDM 权利）
 
 ## 主要功能
 
