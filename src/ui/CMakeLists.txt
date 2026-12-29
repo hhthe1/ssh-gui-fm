@@ -1,7 +1,14 @@
 # Qt 6 GUI 表现层（规格书 §3：仅运行在主线程）。
+# Phase 1 T1.2：认证/主机密钥对话框 + QtAuthBridge（AuthDispatcher 的 Qt 侧编组）。
 add_library(ssh_gui_fm_ui STATIC
     main_window.cpp
-    main_window.hpp)
+    main_window.hpp
+    dialogs/auth_dialog.cpp
+    dialogs/auth_dialog.hpp
+    dialogs/hostkey_dialog.cpp
+    dialogs/hostkey_dialog.hpp
+    qt_auth_bridge.cpp
+    qt_auth_bridge.hpp)
 add_library(ssh_gui_fm::ui ALIAS ssh_gui_fm_ui)
 
 target_include_directories(ssh_gui_fm_ui PUBLIC

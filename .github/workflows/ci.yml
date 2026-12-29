@@ -1,12 +1,9 @@
 name: CI Smoke
 
+# 2026-12-29 项目范围收窄：锁定 Windows 单平台（验收 = 本地 tools/build.ps1 构建 + 单测全过）。
+# macOS/Linux 不再维护，故移除 push/pull_request 自动触发（避免废弃平台红灯），
+# 仅保留 workflow_dispatch 手动触发（需要云端复核三平台构建时手动点跑）。
 on:
-  push:
-    branches: [main]
-    # 版本 Tag（发版前）：触发含 Windows 的三平台完整验证
-    tags: ["v*"]
-  pull_request:
-  # 手动触发：三平台完整验证（含 Windows）
   workflow_dispatch:
 
 env:

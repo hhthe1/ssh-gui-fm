@@ -3,7 +3,8 @@
 # Phase 1 T1.1：SessionThread 统一非阻塞事件循环骨架（ssh/session_thread）。
 add_library(ssh_gui_fm_core STATIC
     deps_probe.cpp
-    ssh/session_thread.cpp)
+    ssh/session_thread.cpp
+    ssh/session_opener.cpp)
 add_library(ssh_gui_fm::core ALIAS ssh_gui_fm_core)
 
 target_include_directories(ssh_gui_fm_core PUBLIC
@@ -16,8 +17,13 @@ find_package(libssh CONFIG REQUIRED)
 find_package(boost_asio CONFIG REQUIRED)
 find_package(SQLiteCpp CONFIG REQUIRED)
 
+# libssh 为 PUBLIC：core 的公开头文件（session_thread/session_opener/ssh_handles）
+# 在接口中暴露 libssh 类型，消费方（ui/tests）需要其头文件与链接。
+# Boost::asio / SQLiteCpp 未出现在公开头文件 → 保持 PRIVATE。
+target_link_libraries(ssh_gui_fm_core PUBLIC
+    ssh)  # libssh 的 vcpkg CMake target（见端口 usage 提示）
+
 target_link_libraries(ssh_gui_fm_core PRIVATE
-    ssh            # libssh 的 vcpkg CMake target（见端口 usage 提示）
     Boost::asio
     SQLiteCpp)
 
