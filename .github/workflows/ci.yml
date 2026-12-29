@@ -22,22 +22,18 @@ env:
   VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
   X_VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
 
+# 验证分工（2026-12-29 定案）：日常 push/PR 只跑 Linux/macOS（缓存暖后 ~2 分钟拿到跨平台反馈）；
+# Windows 平时在本地跑（tools/build.ps1 秒级增量编译 + 离屏冒烟），云端仅按需验证：
+# 手动 workflow_dispatch 或打 v* 版本 Tag（发版前），防"只有本机能编过"的隐性环境依赖。
+# 注意：job 级 if 不支持 matrix 上下文（GitHub contexts availability 仅 github/needs/vars/inputs），
+# 故拆成两个 job，用 YAML 锚点共享同一套构建步骤。
 jobs:
-  build:
-    # 验证分工（2026-12-29 定案）：日常 push/PR 只跑 Linux/macOS（缓存暖后 ~2 分钟拿到跨平台反馈）；
-    # Windows 平时在本地跑（tools/build.ps1 秒级增量编译 + 离屏冒烟），云端仅按需验证：
-    # 手动 workflow_dispatch 或打 v* 版本 Tag（发版前），防"只有本机能编过"的隐性环境依赖。
-    if: >-
-      matrix.os != 'windows-2022' ||
-      github.event_name == 'workflow_dispatch' ||
-      startsWith(github.ref, 'refs/tags/')
+  build-unix:
+    name: build (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-2022
-            qt_host: windows
-            qt_arch: win64_msvc2022_64
           # x64 runner label per 2026-12 research; if GitHub flips macos-15 to arm64,
           # switch the runner label (e.g. macos-15-arm64) and calibrate the arch on first run.
           # NOTE: aqt host token for macOS is "mac" (valid: linux|linux_arm64|mac|windows|windows_arm64).
@@ -52,7 +48,7 @@ jobs:
             qt_host: linux
             qt_arch: linux_gcc_64
     runs-on: ${{ matrix.os }}
-    steps:
+    steps: &build_steps
       - uses: actions/checkout@v4
 
       - name: Cache vcpkg binary artifacts
@@ -154,3 +150,18 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then EXE=./build/ssh-gui-fm.exe; fi
           "$EXE"
           echo "smoke exit code: $?"
+
+  # Windows 云端按需验证（见文件头注释）：仅 workflow_dispatch 或 v* Tag 触发。
+  build-windows:
+    name: build (windows-2022, on-demand)
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    strategy:
+      fail-fast: false
+      matrix:
+        # 单条目 matrix 仅为让共享步骤中的 ${{ matrix.* }} 表达式可解析
+        include:
+          - os: windows-2022
+            qt_host: windows
+            qt_arch: win64_msvc2022_64
+    runs-on: ${{ matrix.os }}
+    steps: *build_steps
