@@ -1,6 +1,6 @@
 # Phase 0 施工日志
 
-> 日期：2026-12-29 ｜ 状态：工具链与骨架完成，构建验证进行中
+> 日期：2026-12-29 ｜ 状态：Phase 0 验收收口——本地验证全部通过（构建/冒烟/依赖探针/隔离护栏），CI 三平台绿灯待推送验证
 > 规格依据：`c_gui_ssh_v2_1.md`（审计结论：无本质问题，批准开工）
 
 ## 1. 工具链实装清单（本机 Windows）
@@ -14,12 +14,13 @@
 | aqtinstall | **3.3.1.dev180（master 线，pip git+ 安装）** | 见 §3 坑 1 |
 | vcpkg | 2026-11-30-43a535d | `C:\vcpkg`（VCPKG_ROOT 已 setx；manifest 模式） |
 | Qt | **6.11.3**（qtbase+qtsvg+qtdeclarative+qtdoc+qttools+qttranslations+d3dcompiler+opengl32sw + qtimageformats 插件） | `C:\Qt\6.11.3\msvc2022_64` |
+| GitHub CLI | 2.108.0（winget；设备码认证流程进行中） | `C:\Program Files\GitHub CLI\gh.exe` |
 
 ## 2. vcpkg 实装依赖版本（x64-windows）
 
 | 包 | 版本 | 备注 |
 |----|------|------|
-| libssh | **0.12.2** [core,pcap,server] | 满足规格 ≥0.11；默认 features 含 pcap/server（构建结果待确认，pcap 若失败则在 vcpkg.json 收窄 features） |
+| libssh | **0.12.2**（已收窄为纯客户端：`default-features: false`） | 满足规格 ≥0.11；port 默认 features 仅 pcap/server（无 core 特性），按核验要求收窄后构建 + 运行期探针通过 |
 | boost-asio | 1.92.0 [core,deadline-timer,spawn] | boost 拆分包（boost-config/system/… 共 50+ 小包） |
 | openssl | 3.5.10 | libssh 依赖 |
 | sqlite3 / sqlitecpp | 3.55.0 / 3.3.3 | |
@@ -36,14 +37,19 @@
 6. **CMake 4.x**：本机 4.5.2 / vcpkg 内部 4.5.1，目前所有 vcpkg 端口构建正常（无 `cmake_minimum_required <3.5` 兼容问题）。Phase 3 vendoring libvterm fork / qtkeychain 时若遇旧脚本，按规格预案钉 CMake 3.31.x 或加 `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`。
 7. **Qt 镜像目录实测**（手动兜底路线备用）：包文件在 `qt6_6113/qt6_6113_msvc2022_64/<PackageUpdate目录>/<file>.7z`；kit 级 SHA1 `f6e05ca8...`、qtimageformats SHA1 `4498b497...`（6.11.3-0-202610220312）。py7zr 已随 aqt 安装可用于手动解压。
 8. **本机 pwsh 对无 BOM 文件按 GBK 读写（zh-CN locale 陷阱）**：对含中文的 UTF-8 源文件跑 `Get-Content`/`Set-Content` 会把中文变乱码，且乱码字节会**吞掉行尾换行**导致注释与代码合并、块结构破坏（main.cpp 实际踩中，已用 write 工具重写修复）。**团队规则：含非 ASCII 内容的文件一律用 write/apply_patch 工具读写；pwsh 仅用于 ASCII 场景。** 编译器/运行时不受影响（/utf-8 已启用，日志为正确 UTF-8）；仅 pwsh 显示层乱码。
+9. **sftp.h 文档与非阻塞设计（Phase 1 T1.1 必读）**：libssh 0.12.2 `sftp.h` 明确 `sftp_new` 与 `sftp_new_channel` 在创建时都要求 session **处于阻塞模式**（"must be in blocking mode since most sftp_* functions do not support the non-blocking API"）；且 `sftp_new_channel` 实际签名为 `(ssh_session, ssh_channel)` **两个参数**，传入的 channel 须**已分配 subsystem**（v2.1 §4 规则 1 / §5.4 的 `sftp_new_channel(session)` 单参写法不准确，Phase 1 需修正）。落地路径：在「短阻塞事务」中创建 SFTP 会话（规则 3 的 remove_session→blocking→创建→恢复模式；或先 open channel + request subsystem "sftp" 再挂载），传输阶段用 `sftp_file_set_nonblocking` + `sftp_aio_*`（aio 正是 SFTP 的非阻塞面，文档警告早于 aio 成熟）。
+10. **CI aqt 安装路径（核验员预判证实）**：PyPI aqtinstall 最新正式版 = 3.3.0（`pip index versions` 实测，无任何 3.3.1.dev*），install-qt-action@v4 默认 `aqtversion==3.3.*` 在 CI 必报 "No matching distribution" → ci.yml 已弃用该 action，改为**锁定 master commit 的 tarball 直装**（`4c759852b1108cc801d8e24979136b895b5155d4`，2026-12-29 master HEAD）+ Qt prefix 自动发现（find Qt6Config.cmake → CMAKE_PREFIX_PATH/QT_BIN）+ `VCPKG_DEFAULT_BINARY_CACHE` 二进制缓存（化解 boost-asio 50+ 子包每次全量编译）。
+11. **本会话 pwsh 工具实为 Windows PowerShell 5.1**（5.1.26100）：这是坑 8 GBK 现象的根因；`tools/build.ps1` 已按 5.1 兼容编写（移除 `#Requires -Version 7.0`，未用 PS7-only 语法）。
+12. **libssh port 特性面**：vcpkg port 0.12.2 的 default-features 仅 `pcap`+`server`（无 core 特性；该 port 两个 feature 的描述文案上游写反了，勿被文字误导）→ 纯客户端收窄 = `"default-features": false`，已落实。
 
 ## 4. 与规格书 v2.1 的偏差记录
 
 | 规格条目 | 实际 | 说明 |
 |---------|------|------|
 | §2 Qt「锁定主镜像 6.10/6.11」 | 6.11.3 ✅ | 在锁定范围内；但获取需 aqt master 线（规格写作时未知） |
-| §7 Phase 0.3「统一使用 install-qt-action@v4」 | 保留使用 ✅ | 但必须覆写 aqtversion/modules（见 §3 坑 3），已落实 |
+| §7 Phase 0.3「统一使用 install-qt-action@v4」 | 改为 aqt 锁定 tarball 直装 | 核验员预判证实：PyPI 最新仅 3.3.0，`aqtversion: ">=3.3.1.dev0,<4"` 在 CI 必失败；ci.yml 已重写（见 §3 坑 10） |
 | §2 libssh「>= 0.11.0」 | 0.12.2 ✅ | 新系列（含后量子 KEX），满足要求 |
+| §4/§5.4「sftp_new_channel(session)」 | 实为两参 `(session, channel)` 且 channel 需先挂 subsystem | 见 §3 坑 9；Phase 1 T1.1 实现时修正 |
 
 ## 5. 构建验证（2026-12-29 18:45 全部通过 ✅）
 
@@ -52,8 +58,27 @@
 - ✅ **离屏冒烟**：`QT_QPA_PLATFORM=offscreen` + `SSH_GUI_FM_SMOKE=1` → **exit 0**；日志正确写入 `%APPDATA%\ssh-gui-fm\ssh-gui-fm.log`（UTF-8 无损：「SSH GUI FM 0.1.0 启动」「退出 (exiting), code=0」）
 - 🔧 修复：`QStringLiteral(变量)` 宏误用 → `QString::fromLatin1(...)`（QStringLiteral 仅接受字符串字面量）
 
+### 5.1 libssh 0.12.2 关键签名核验（头文件实测，与调研基线一致，无破坏性变更）
+
+- `sftp.h:717` `ssize_t sftp_aio_begin_read(sftp_file file, size_t len, sftp_aio *aio)` ✅
+- `sftp.h:754` `ssize_t sftp_aio_wait_read(sftp_aio *aio, void *buf, size_t buf_size)` ✅（文档重申 SSH_AGAIN + 同一句柄重试；无效句柄 "may never return"）
+- `sftp.h:823/855` `sftp_aio_begin_write(sftp_file, ...)` / `sftp_aio_wait_write(sftp_aio *aio)` ✅
+- `sftp.h:650` `void sftp_aio_free(sftp_aio aio)` ✅
+- `sftp.h:281` `sftp_session sftp_new_channel(ssh_session session, ssh_channel channel)` ⚠️ **两参**（v2.1 单参写法需修正，见坑 9）
+- `libssh.h:533/535/542/889` `ssh_connector_new` / `ssh_connector_set_in_channel` / `ssh_connector_set_out_fd` / `ssh_event_add_connector` ✅
+- `libssh.h:859` `const char *ssh_version(int req_version)` ✅
+
+### 5.2 依赖运行期探针（18:51 冒烟实测，核验 Blocker ① 验收证据）
+
+    [deps] libssh runtime: 0.12.2/openssl
+    [deps] boost.asio: BOOST_LIB_VERSION=1_92 (io_context constructed OK)
+    [deps] sqlite: SQLite::VERSION=3.55.0
+
+applocal-deps 自动部署：ssh.dll / libcrypto-3-x64.dll / SQLiteCpp.dll / sqlite3.dll / spdlog.dll / fmt.dll → `build/`（编译→链接→部署→运行全链路 ✅）。core 已改为 **STATIC 库 + CMake 隔离护栏**（`LINK_LIBRARIES` 一旦匹配 Qt6 立即 FATAL_ERROR，焊死规格书 §3/§4 边界）；vcpkg.json 已锁定 `builtin-baseline: 2d936b0c...` 并将 libssh 收窄为 `default-features: false`。
+
 ## 6. Git 记录
 
 - `f4eb2f6` Phase 0: project skeleton - CMake + vcpkg manifest + Qt6 shell + CI smoke workflow
 - `421b2d2` CI/README: align Qt acquisition with verified Phase 0 reality
-- Phase 0 收尾提交（修复 QStringLiteral 误用 + 本验证记录；哈希见 git log）
+- `d7b2a08` Phase 0 收尾：QStringLiteral 修复 + 构建验证记录
+- （验收收口提交——依赖探针/隔离护栏/vcpkg 基线与收窄/卫生文件/CI 重写；哈希见 git log）

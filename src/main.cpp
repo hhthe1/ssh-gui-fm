@@ -8,9 +8,12 @@
 #include <spdlog/spdlog.h>
 
 #include <memory>
+#include <sstream>
+#include <string>
 #include <vector>
 
 #include "core/app_info.hpp"
+#include "core/deps_probe.hpp"
 #include "ui/main_window.hpp"
 
 namespace {
@@ -34,6 +37,17 @@ void initLogging() {
     spdlog::set_default_logger(logger);
 }
 
+// Phase 0 验收项①：核心依赖运行期自检输出（libssh / Boost.Asio / SQLite）
+void logDepsProbe() {
+    const std::string report = sshfm::core::depsProbeReport();
+    std::istringstream iss(report);
+    for (std::string line; std::getline(iss, line);) {
+        if (!line.empty()) {
+            spdlog::info("[deps] {}", line);
+        }
+    }
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -44,6 +58,7 @@ int main(int argc, char* argv[]) {
 
     initLogging();
     spdlog::info("{} {} 启动 (starting)", sshfm::core::kAppDisplayName, sshfm::core::kAppVersion);
+    logDepsProbe();
 
     sshfm::ui::MainWindow window;
     window.show();

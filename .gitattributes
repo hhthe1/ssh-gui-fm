@@ -1,0 +1,20 @@
+# 仓库内统一 LF；检出也保持 LF（跨平台 C++ 项目约定，配合 .editorconfig）
+* text=auto eol=lf
+
+# Windows 专有工程文件保持 CRLF
+*.sln    text eol=crlf
+*.vcxproj      text eol=crlf
+*.vcxproj.filters text eol=crlf
+*.bat    text eol=crlf
+
+# 二进制文件：禁止换行转换/差异处理
+*.png binary
+*.ico binary
+*.icns binary
+*.7z  binary
+*.zip binary
+*.dll binary
+*.exe binary
+*.pdb binary
+*.lib binary
+*.a   binary

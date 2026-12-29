@@ -7,12 +7,17 @@ on:
   workflow_dispatch:
 
 env:
-  # 与本地 Phase 0 实锁版本一致（2026-12-29 验证）
   QT_VERSION: "6.11.3"
-  # Qt>=6.10 变更仓库结构（Updates.xml 移入 kit 子目录），release 版 aqt 3.3.0 无法解析，
-  # 必须使用 aqt master 线（>=3.3.1.dev0）。若首次 CI 运行失败，回退方案：
-  # pip install git+https://github.com/miurahr/aqtinstall.git && python -m aqt install-qt ...
-  AQT_VERSION: ">=3.3.1.dev0,<4"
+  # Qt >= 6.10 changed the repository layout (Updates.xml moved into kit subdirs).
+  # No aqtinstall PyPI release supports it (latest stable = 3.3.0, verified 2026-12-29),
+  # so install a pinned master tarball directly instead of jurplel/install-qt-action
+  # (whose default aqtversion "==3.3.*" resolves to the broken 3.3.0 on PyPI).
+  # Bump this SHA deliberately when Qt changes the layout again.
+  AQT_TARBALL: "https://codeload.github.com/miurahr/aqtinstall/tar.gz/4c759852b1108cc801d8e24979136b895b5155d4"
+  # Uniform vcpkg binary cache location on every OS (vcpkg honors these env vars).
+  # Without it every run rebuilds the 50+ boost-asio subpackages from source.
+  VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
+  X_VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
 
 jobs:
   build:
@@ -21,16 +26,31 @@ jobs:
       matrix:
         include:
           - os: windows-2022
+            qt_host: windows
             qt_arch: win64_msvc2022_64
-          # x64 runner；arm64 使用 macos-15-arm64（首次推送后按 runner 实际标签校准）
+          # x64 runner label per 2026-12 research; if GitHub flips macos-15 to arm64,
+          # switch this entry to macos-15-arm64 + clang_arm64 (calibrate on first run).
           - os: macos-15
+            qt_host: macos
             qt_arch: clang_64
-          # Ubuntu 24.04 apt 的 qt6-base-dev 仅 6.4.2（< 6.5），弃用 apt，统一走 aqt
+            # Force x86_64 so the build matches the clang_64 Qt libs even if the
+            # runner image is arm64 (Rosetta executes the x64 smoke binary).
+            cmake_extra: "-DCMAKE_OSX_ARCHITECTURES=x86_64"
+          # ubuntu-24.04 apt qt6-base-dev is 6.4.2 (< 6.5 required) -> always aqt.
           - os: ubuntu-24.04
-            qt_arch: linux_gcc_64
+            qt_host: linux
+            qt_arch: gcc_64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Cache vcpkg binary artifacts
+        uses: actions/cache@v4
+        with:
+          path: .vcpkg-cache
+          key: vcpkg-bin-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-bin-${{ runner.os }}-
 
       - name: Install vcpkg
         shell: bash
@@ -42,16 +62,30 @@ jobs:
             "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh"
           fi
 
-      - name: Install Qt
-        uses: jurplel/install-qt-action@v4
+      - uses: actions/setup-python@v5
         with:
-          version: ${{ env.QT_VERSION }}
-          arch: ${{ matrix.qt_arch }}
-          # 注意：Qt>=6.10 新结构中 qtsvg 已并入基础 kit 包，列入 modules 会报
-          # "The packages ['qtsvg'] were not found" —— 只装额外插件
-          modules: qtimageformats
-          aqtversion: ${{ env.AQT_VERSION }}
-          cache: true
+          python-version: '3.12'
+
+      - name: Install aqtinstall (pinned master tarball)
+        run: python -m pip install "${AQT_TARBALL}"
+
+      - name: Install Qt ${{ env.QT_VERSION }} (${{ matrix.qt_arch }})
+        # No --modules: the base kit already bundles qtsvg (Qt>=6.10 layout);
+        # smoke needs no extra image plugins, keeping CI downloads minimal.
+        run: python -m aqt install-qt ${{ matrix.qt_host }} desktop ${{ env.QT_VERSION }} ${{ matrix.qt_arch }} --outputdir "$RUNNER_TEMP/Qt"
+
+      - name: Locate Qt prefix, export CMAKE_PREFIX_PATH and QT_BIN
+        shell: bash
+        run: |
+          qtcfg=$(find "$RUNNER_TEMP/Qt" -name Qt6Config.cmake -path "*/lib/cmake/Qt6/*" | head -n 1)
+          if [ -z "$qtcfg" ]; then
+            echo "::error::Qt6Config.cmake not found under $RUNNER_TEMP/Qt"
+            exit 1
+          fi
+          prefix=$(cd "$(dirname "$qtcfg")/../../.." && (pwd -W 2>/dev/null || pwd))
+          echo "CMAKE_PREFIX_PATH=$prefix" >> "$GITHUB_ENV"
+          echo "QT_BIN=$prefix/bin" >> "$GITHUB_ENV"
+          echo "Qt prefix: $prefix"
 
       - name: Set up MSVC (Windows)
         if: runner.os == 'Windows'
@@ -60,8 +94,9 @@ jobs:
       - name: Configure
         run: >
           cmake -S . -B build -G Ninja
-          -DCMAKE_TOOLCHAIN_FILE=${{ runner.temp }}/vcpkg/scripts/buildsystems/vcpkg.cmake
+          -DCMAKE_TOOLCHAIN_FILE="$RUNNER_TEMP/vcpkg/scripts/buildsystems/vcpkg.cmake"
           -DCMAKE_BUILD_TYPE=Release
+          ${{ matrix.cmake_extra }}
 
       - name: Build
         run: cmake --build build --parallel
@@ -69,6 +104,8 @@ jobs:
       - name: Smoke run (offscreen)
         shell: bash
         run: |
+          export PATH="$QT_BIN:$PATH"
           export QT_QPA_PLATFORM=offscreen
           export SSH_GUI_FM_SMOKE=1
           ./build/ssh-gui-fm
+          echo "smoke exit code: $?"
