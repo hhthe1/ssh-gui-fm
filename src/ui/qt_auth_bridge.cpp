@@ -86,11 +86,17 @@ core::ssh::AuthRequest hostKeyInfoToAuthRequest(const HostKeyInfo& info) {
     return request;
 }
 
-std::future<ConnectResult> runConnectInBackground(QtAuthBridge& bridge,
-                                                 const ConnectOptions& options) {
+std::future<ConnectResult> runConnectInBackground(
+    QtAuthBridge& bridge,
+    const ConnectOptions& options,
+    std::function<void(const AuthRequest&, const AuthResponse&)> onSecretProvided) {
     // SecretProvider / HostKeyDecider 在连接线程同步调用 → 经 bridge 编组回主线程
-    core::ssh::SecretProvider getSecret = [&bridge](const AuthRequest& request) {
-        return bridge.requestSync(request);
+    core::ssh::SecretProvider getSecret = [&bridge, onSecretProvided](const AuthRequest& request) {
+        const AuthResponse resp = bridge.requestSync(request);
+        if (onSecretProvided && resp.approved && !resp.secret.empty()) {
+            onSecretProvided(request, resp);
+        }
+        return resp;
     };
     core::ssh::HostKeyDecider decideHostKey = [&bridge](const HostKeyInfo& info) {
         const AuthResponse response = bridge.requestSync(hostKeyInfoToAuthRequest(info));

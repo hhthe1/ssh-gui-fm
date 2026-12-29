@@ -15,6 +15,7 @@
 #include "core/app_info.hpp"
 #include "core/deps_probe.hpp"
 #include "ui/main_window.hpp"
+#include "ui/theme.hpp"
 
 namespace {
 
@@ -33,6 +34,10 @@ void initLogging() {
 
     auto logger = std::make_shared<spdlog::logger>("ssh-gui-fm", sinks.begin(), sinks.end());
     logger->set_level(spdlog::level::debug);
+    // T1.5 实机 Bug 修复配套：spdlog 默认仅在进程干净退出（shutdown）时落盘——
+    // 错误日志必须即时持久化（崩溃/强杀后仍可诊断）。warn 及以上立即 flush；
+    // info/debug 保持缓冲（性能）。
+    logger->flush_on(spdlog::level::warn);
     spdlog::register_logger(logger);
     spdlog::set_default_logger(logger);
 }
@@ -51,10 +56,18 @@ void logDepsProbe() {
 } // namespace
 
 int main(int argc, char* argv[]) {
+    // 不变量（实机 IFileSaveDialog E_ACCESSDENIED 修复轮，phase1 日志 §6.8）：
+    // QApplication 必须是 main() 的**最先构造**——Qt 在其构造期间初始化主线程
+    // COM/OLE 套间；在此之前发生的任何 COM 调用、libssh/asio 初始化或依赖探针
+    // 都可能把主线程提前置入 MTA（COINIT_MULTITHREADED），导致壳层
+    // IFileSaveDialog（依赖 OleInitialize/STA）在桌面等目录保存时返回
+    // E_ACCESSDENIED。下载对话框另经 DontUseNativeDialog 改用 Qt 内置实现
+    // （main_window.cpp），彻底避开壳层跨进程 COM 拦截。
     QApplication app(argc, argv);
     QApplication::setApplicationName(QString::fromLatin1(sshfm::core::kAppName));
     QApplication::setApplicationVersion(QString::fromLatin1(sshfm::core::kAppVersion));
     QApplication::setOrganizationDomain("ssh-gui-fm.local");
+    sshfm::ui::applyAppTheme(app);
 
     initLogging();
     spdlog::info("{} {} 启动 (starting)", sshfm::core::kAppDisplayName, sshfm::core::kAppVersion);

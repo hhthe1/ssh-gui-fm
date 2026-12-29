@@ -30,13 +30,26 @@
 #include "core/ssh/session_thread.hpp"  // AuthRequest / AuthResponse / AuthKind
 #include "core/ssh/ssh_handles.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace sshfm::core::ssh {
 
 // ------------------------------ 连接选项 ------------------------------
+
+/// 单个前置跳板节点（按建连顺序排列：第 0 跳直连，后续逐跳转发）。
+struct JumpHop {
+    std::string host;
+    int port = 22;
+    std::string username;
+    std::string password;
+    std::string privateKeyPath;
+    std::string privateKeyPassphrase;
+};
 
 struct ConnectOptions {
     std::string host;
@@ -50,8 +63,17 @@ struct ConnectOptions {
 
     // known_hosts：留空 → libssh 默认（~/.ssh/known_hosts）
     std::string knownHostsPath;
+    // OpenSSH HostKeyAlias：非空时按此别名校验/写入 known_hosts（端口视为 22，
+    // 解决同一内网 IP 如 192.0.2.2 经不同跳板对应多台主机时误报 CHANGED）。
+    std::string hostKeyAlias;
 
     int connectTimeoutSec = 15;       // SSH_OPTIONS_TIMEOUT（秒）
+
+    // 多层跳板链（空 = 单跳直连；非空 = 依次经 proxyJumps 转发至 host:port）。
+    std::vector<JumpHop> proxyJumps;
+
+    // 可选取消标志（每跳之间检查；nullptr = 不可取消）。
+    const std::atomic_bool* cancel = nullptr;
 };
 
 // ------------------------------ 主机密钥校验 ------------------------------
@@ -82,6 +104,20 @@ std::string base64EncodeNoPadding(const unsigned char* data, std::size_t len);
 bool applyConnectOptions(ssh_session session, const ConnectOptions& options,
                          std::string& errorText);
 
+// ------------------------------ known_hosts 显式路径（T1.5 实机 Bug 修复） ------------------------------
+
+/// 默认 known_hosts 路径（**显式解析**，不依赖 libssh 隐式默认——实机实证：
+/// GUI 进程 HOME 未设置时 libssh 0.12.2 隐式默认路径下 update_known_hosts
+/// 静默失败，TOFU 接受后连接中止且 known_hosts 未写入）：
+///   Windows：USERPROFILE + "/.ssh/known_hosts"；其余平台：HOME + "/.ssh/known_hosts"。
+/// 环境变量未设置/为空 → 返回空串（调用方须报错，不得回退隐式默认）。纯函数可单测。
+std::string defaultKnownHostsPath();
+
+/// 确保 filePath 的父目录存在（std::filesystem::create_directories，含 "."/.ssh
+/// 目录自动创建——ssh_session_update_known_hosts 仅自动创建**文件**，不创建目录）。
+/// 失败返回 false，errorText = filesystem_error 消息。
+bool ensureParentDirectoryExists(const std::string& filePath, std::string& errorText);
+
 // ------------------------------ 回调（UI 层实现） ------------------------------
 
 // 秘密索取（密码/口令）：在**连接线程**同步调用；UI 层经 QtAuthBridge 编组到
@@ -96,10 +132,19 @@ using HostKeyDecider = std::function<bool(const HostKeyInfo&)>;
 
 // ------------------------------ 连接结果 ------------------------------
 
+/// 多跳转发隧道（RAII 隐藏平台 socket/线程细节；须晚于目标 session/event 析构）。
+struct ProxyTunnel;
+struct ProxyTunnelDeleter {
+    void operator()(ProxyTunnel* tunnel) const noexcept;
+};
+using ProxyTunnelPtr = std::unique_ptr<ProxyTunnel, ProxyTunnelDeleter>;
+
 struct ConnectResult {
     bool ok = false;
     std::string errorText;          // ssh_get_error() / 应用层错误文本
     HostKeyInfo hostKey;            // 校验结果（含指纹，供日志/UI 展示）
+    // 成员析构顺序（逆序）：session → event → proxyTunnels（末跳 → 首跳）
+    std::vector<ProxyTunnelPtr> proxyTunnels;
     SshSessionGuard session;        // 成功：已认证、**仍处阻塞态**的会话
     SshEventGuard event;            // 成功：已创建的空事件环（供 adoptBlockingSession）
 

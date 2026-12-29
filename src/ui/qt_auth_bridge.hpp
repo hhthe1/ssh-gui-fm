@@ -13,6 +13,7 @@
 
 #include <QObject>
 
+#include <functional>
 #include <future>
 #include <memory>
 
@@ -45,7 +46,10 @@ private:
 // 在后台线程运行 core::SessionOpener::connect（对话框经 bridge 弹在主线程）。
 // 返回的 future 在连接流程落定后就绪；析构该 future 会等待线程结束（join 语义）。
 std::future<core::ssh::ConnectResult> runConnectInBackground(
-    QtAuthBridge& bridge, const core::ssh::ConnectOptions& options);
+    QtAuthBridge& bridge,
+    const core::ssh::ConnectOptions& options,
+    std::function<void(const core::ssh::AuthRequest&, const core::ssh::AuthResponse&)>
+        onSecretProvided = {});
 
 // HostKeyInfo → AuthRequest 映射（CHANGED/OTHER → HostKeyChanged 红色展示路径）
 core::ssh::AuthRequest hostKeyInfoToAuthRequest(const core::ssh::HostKeyInfo& info);

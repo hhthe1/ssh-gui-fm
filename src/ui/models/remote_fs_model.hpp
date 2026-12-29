@@ -43,6 +43,7 @@ public:
         IsDirRole,                       // bool
         IsSymlinkRole,                   // bool（lstat 语义：链接本身）
         LinkDanglingRole,                // bool（软链接目标不存在）
+        LinkTargetIsDirRole,             // bool（软链接目标为目录——T1.5 进入目录判定）
         SizeBytesRole,                   // qint64：字节数（目录为 0，数值排序安全）
         MtimeRole,                       // qint64：epoch 秒（数值排序安全）
         PermissionsRole,                 // uint：Unix 权限位（0o7777，屏蔽 S_IF*）

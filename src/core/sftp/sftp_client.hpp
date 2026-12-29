@@ -141,6 +141,9 @@ public:
 
     std::string readlink(const std::string& path, std::string& errorText);
 
+    /// 远端规范化绝对路径（sftp_canonicalize_path；T1.5 初始目录/路径栏显示用）。
+    std::string canonicalizePath(const std::string& path, std::string& errorText);
+
     // ---- 变更 ----
 
     bool mkdir(const std::string& path, uint32_t mode, std::string& errorText);

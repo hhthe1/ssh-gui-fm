@@ -12,13 +12,21 @@
     pwsh -File tools\build.ps1             # incremental build + smoke
     pwsh -File tools\build.ps1 -Configure  # force full reconfigure (after vcpkg.json changes)
     pwsh -File tools\build.ps1 -NoSmoke    # build only
+    pwsh -File tools\build.ps1 -ItTests    # also build real-sshd IT targets (-DSSHFM_IT_TESTS=ON)
 #>
 param(
     [switch]$Configure,
-    [switch]$NoSmoke
+    [switch]$NoSmoke,
+    [switch]$ItTests
 )
 
 $ErrorActionPreference = 'Stop'
+
+# MSVC 消息语言 → 英文：ninja 依赖解析 cl.exe /showIncludes 输出（"Note: including
+# file:"）生成头文件依赖（depfiles）；中文区域设置下输出为「注意: 包含文件:」无法
+# 被解析 → 仅头文件变化的消费方 obj 永不重编（陈旧 obj 栈布局失配，phase1 日志
+# §3.4/§5.3-7/§6.3-5/§6.7/§6.8 五例实证的根因）。VSLANG=1033 永久修复。
+$env:VSLANG = '1033'
 
 $RepoRoot  = Split-Path -Parent $PSScriptRoot
 $VcVars    = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat'
@@ -48,10 +56,12 @@ if (-not (Test-Path $cmake)) { throw "cmake not found" }
 # --- Configure ---
 $needConfigure = $Configure -or -not (Test-Path (Join-Path $BuildDir 'build.ninja'))
 if ($needConfigure) {
+    $extraArgs = @()
+    if ($ItTests) { $extraArgs += '-DSSHFM_IT_TESTS=ON' }
     & $cmake -S $RepoRoot -B $BuildDir -G Ninja `
         "-DCMAKE_TOOLCHAIN_FILE=$VcpkgRoot/scripts/buildsystems/vcpkg.cmake" `
         "-DCMAKE_PREFIX_PATH=$QtPrefix" `
-        -DCMAKE_BUILD_TYPE=Release
+        -DCMAKE_BUILD_TYPE=Release @extraArgs
     if ($LASTEXITCODE -ne 0) { throw "CMake configure failed (exit $LASTEXITCODE)" }
 }
 

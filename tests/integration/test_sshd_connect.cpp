@@ -24,6 +24,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <future>
 #include <iostream>
@@ -197,6 +198,65 @@ int main() {
         IT_CHECK(ssh_is_connected(result.session.get()) == 0);
         std::cout << "[info] ssh_disconnect done; session closed\n";
     }  // result 析构：ssh_event_free + ssh_free（RAII）
+
+    // ---- 6. T1.5 实机 Bug 修复回归：默认 known_hosts 路径解析 + TOFU 写入 ----
+    // knownHostsPath 未显式给出时，connect() 主动解析 USERPROFILE/.ssh/known_hosts
+    // 并创建 .ssh 目录（此前依赖 libssh 隐式默认——实机实证不可靠：GUI 进程下
+    // TOFU 接受后 update_known_hosts 失败、文件未写入、连接静默中止）。
+    // USERPROFILE 指向测试目录（§2.5：避免污染真实用户 profile；受限 harness
+    // 下子进程仅工作区内路径可写）。
+    {
+        const std::string defHome =
+            env("SSH_GUI_FM_IT_DEFAULT_KH_HOME", knownHosts + ".defaulthome");
+        std::filesystem::remove_all(std::filesystem::path(defHome) / ".ssh");
+
+        const char* savedProfile = std::getenv("USERPROFILE");
+        const std::string saved = savedProfile != nullptr ? savedProfile : "";
+        _putenv_s("USERPROFILE", defHome.c_str());
+
+        ConnectOptions defOpts;  // knownHostsPath 刻意留空 → 走默认解析路径
+        defOpts.host = host;
+        defOpts.username = user;
+        defOpts.privateKeyPath = keyPath;
+        defOpts.password = password;
+        defOpts.connectTimeoutSec = 10;
+
+        int decisions = 0;
+        HostKeyDecider countAccept = [&decisions](const HostKeyInfo&) {
+            ++decisions;
+            return true;
+        };
+        ConnectResult r1 = SessionOpener::connect(defOpts, getSecret, countAccept);
+        IT_CHECK(r1.ok);
+        if (r1.ok) {
+            IT_CHECK(decisions == 1);  // 首跑必触发 TOFU 决策
+            const std::string defKh = defHome + "/.ssh/known_hosts";
+            IT_CHECK(std::filesystem::exists(defKh));  // .ssh 目录自动创建 + TOFU 写入
+            const std::string khContent = readFile(defKh);
+            IT_CHECK(khContent.find(host) != std::string::npos);
+            // 指纹交叉验证（ssh-keygen；输出文件与 known_hosts 同目录——§2.5）
+            const std::string fpOut = defKh + ".fp.txt";
+            std::remove(fpOut.c_str());
+            const std::string cmd =
+                "ssh-keygen -lf \"" + defKh + "\" -E sha256 > \"" + fpOut + "\" 2>&1";
+            IT_CHECK(std::system(cmd.c_str()) == 0);
+            IT_CHECK(readFile(fpOut).find(r1.hostKey.fingerprintSha256) != std::string::npos);
+            std::remove(fpOut.c_str());
+            ssh_disconnect(r1.session.get());
+
+            // 次跑：已知主机命中 → decider 不再被调用、state=Ok 直连
+            ConnectResult r2 = SessionOpener::connect(defOpts, getSecret, countAccept);
+            IT_CHECK(r2.ok);
+            IT_CHECK(decisions == 1);  // 无新增 TOFU 弹窗
+            IT_CHECK(r2.hostKey.state == HostKeyState::Ok);
+            ssh_disconnect(r2.session.get());
+        }
+
+        if (!saved.empty()) {
+            _putenv_s("USERPROFILE", saved.c_str());  // 还原进程环境
+        }
+        std::filesystem::remove_all(std::filesystem::path(defHome));  // 清理
+    }
 
     if (g_failures == 0) {
         std::cout << "== INTEGRATION PASS\n";

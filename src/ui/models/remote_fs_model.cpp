@@ -1,6 +1,7 @@
 #include "ui/models/remote_fs_model.hpp"
 
 #include <QDateTime>
+#include <QStringList>
 
 #include <cmath>
 
@@ -103,6 +104,8 @@ QVariant RemoteFsModel::dataForParentNav(int column, int role) const {
         return false;
     case LinkDanglingRole:
         return false;
+    case LinkTargetIsDirRole:
+        return false;
     case SizeBytesRole:
     case MtimeRole:
     case PermissionsRole:
@@ -114,6 +117,8 @@ QVariant RemoteFsModel::dataForParentNav(int column, int role) const {
             return int(Qt::AlignRight | Qt::AlignVCenter);
         }
         return QVariant();
+    case Qt::ToolTipRole:
+        return QStringLiteral("返回上一级目录");
     default:
         return QVariant();
     }
@@ -173,6 +178,8 @@ QVariant RemoteFsModel::dataForRow(std::size_t row, int column, int role) const 
         return e.isSymlink();
     case LinkDanglingRole:
         return e.linkDangling;
+    case LinkTargetIsDirRole:
+        return e.linkTargetIsDir;
     case SizeBytesRole:
         return qint64(e.isDirectory() ? 0 : e.size);
     case MtimeRole:
@@ -184,6 +191,41 @@ QVariant RemoteFsModel::dataForRow(std::size_t row, int column, int role) const 
             return int(Qt::AlignRight | Qt::AlignVCenter);
         }
         return QVariant();
+    case Qt::ToolTipRole: {
+        QStringList lines;
+        lines << (QStringLiteral("名称：") + QString::fromStdString(e.displayName));
+        if (e.isSymlink()) {
+            QString kind = e.linkDangling ? QStringLiteral("软链接（悬空）")
+                                          : QStringLiteral("软链接");
+            if (e.linkTargetRead) {
+                kind += QStringLiteral(" → ") + QString::fromStdString(e.linkTarget);
+            }
+            lines << (QStringLiteral("类型：") + kind);
+        } else if (e.isDirectory()) {
+            lines << QStringLiteral("类型：目录");
+        } else {
+            lines << (QStringLiteral("大小：%1（%2 字节）")
+                          .arg(formatSize(e.size))
+                          .arg(e.size));
+        }
+        if (e.mtimeSec > 0) {
+            lines << (QStringLiteral("修改时间：") +
+                      QDateTime::fromSecsSinceEpoch(static_cast<qint64>(e.mtimeSec))
+                          .toString(QStringLiteral("yyyy-MM-dd hh:mm")));
+        }
+        const QString permText = formatPermissions(e.isDirectory(), e.isSymlink(), e.permissions);
+        const QString oct = QString::number(e.permissionBits(), 8).rightJustified(3, QLatin1Char('0'));
+        lines << QStringLiteral("权限：%1 (%2)").arg(permText, oct);
+        QString owner;
+        if (!e.ownerName.empty() || !e.groupName.empty()) {
+            owner = QString::fromStdString(e.ownerName) + QLatin1Char(':') +
+                    QString::fromStdString(e.groupName);
+        } else {
+            owner = QStringLiteral("%1:%2").arg(e.uid).arg(e.gid);
+        }
+        lines << (QStringLiteral("属主/属组：") + owner);
+        return lines.join(QLatin1Char('\n'));
+    }
     default:
         return QVariant();
     }

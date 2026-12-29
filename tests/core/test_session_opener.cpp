@@ -12,6 +12,8 @@
 #include <libssh/libssh.h>
 
 #include <array>
+#include <cstdlib>
+#include <filesystem>
 #include <string>
 #include <thread>
 
@@ -186,6 +188,65 @@ TEST_CASE(connect_rejects_empty_host_and_refused_port) {
         TH_CHECK(!static_cast<bool>(r.event));
         TH_CHECK(elapsed < std::chrono::seconds(10));  // 拒连应当快速失败
     }
+}
+
+// ------------------------------ known_hosts 显式路径（T1.5 实机 Bug 修复） ------------------------------
+
+TEST_CASE(default_known_hosts_path_resolution) {
+#ifdef _WIN32
+    // 环境变量保存/恢复（同进程其他用例依赖真实环境）；MSVC getenv 弃用 → _dupenv_s
+    auto readEnv = [](const char* name) -> std::string {
+        char* buf = nullptr;
+        size_t n = 0;
+        if (_dupenv_s(&buf, &n, name) != 0 || buf == nullptr) {
+            return {};
+        }
+        std::string s(buf);
+        std::free(buf);
+        return s;
+    };
+    const std::string savedStr = readEnv("USERPROFILE");
+
+    _putenv_s("USERPROFILE", R"(C:\Users\probe)");
+    TH_CHECK_EQ(defaultKnownHostsPath(), std::string(R"(C:\Users\probe/.ssh/known_hosts)"));
+
+    _putenv_s("USERPROFILE", R"(C:\Users\probe\\)");  // 尾部分隔符归一化
+    TH_CHECK_EQ(defaultKnownHostsPath(), std::string(R"(C:\Users\probe/.ssh/known_hosts)"));
+
+    _putenv_s("USERPROFILE", "");  // MSVC：空值 = 移除变量
+    TH_CHECK_EQ(defaultKnownHostsPath(), std::string(""));
+
+    if (!savedStr.empty()) {
+        _putenv_s("USERPROFILE", savedStr.c_str());
+    }
+#else
+    const char* saved = std::getenv("HOME");
+    const std::string savedStr = (saved != nullptr) ? saved : "";
+    ::setenv("HOME", "/home/probe", 1);
+    TH_CHECK_EQ(defaultKnownHostsPath(), std::string("/home/probe/.ssh/known_hosts"));
+    ::unsetenv("HOME");
+    TH_CHECK_EQ(defaultKnownHostsPath(), std::string(""));  // USERPROFILE 回退亦空
+    if (!savedStr.empty()) {
+        ::setenv("HOME", savedStr.c_str(), 1);
+    }
+#endif
+}
+
+TEST_CASE(ensure_parent_directory_created) {
+    // 相对测试 cwd（ctest 工作目录 = build 目录，可写）
+    const std::string probe = "probe-kh-tmp/.ssh/known_hosts";
+    std::string err;
+    TH_CHECK(ensureParentDirectoryExists(probe, err));
+    std::error_code ec;
+    TH_CHECK(std::filesystem::is_directory(std::filesystem::path("probe-kh-tmp/.ssh")));
+    TH_CHECK(ensureParentDirectoryExists(probe, err));  // 幂等：已存在不报错
+
+    // 错误路径：纯文件名无父目录 → false + 非空错误文本
+    std::string err2;
+    TH_CHECK(!ensureParentDirectoryExists("known_hosts", err2));
+    TH_CHECK(!err2.empty());
+
+    std::filesystem::remove_all("probe-kh-tmp", ec);  // 清理
 }
 
 } // namespace

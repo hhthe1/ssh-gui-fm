@@ -1,4 +1,6 @@
 build/
+dist/
+release/
 out/
 .cache/
 .vs/
@@ -9,7 +11,9 @@ CMakeUserPresets.json
 *.user.*
 *.orig
 *.rej
+*.obj
+*.log
+.viminfo*
 vcpkg_installed/
 aqtinstall.log
-*.log
 .dsh-acl-out/

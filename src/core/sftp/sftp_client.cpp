@@ -320,6 +320,17 @@ std::string SftpClient::readlink(const std::string& path, std::string& errorText
     return target;
 }
 
+std::string SftpClient::canonicalizePath(const std::string& path, std::string& errorText) {
+    char* raw = sftp_canonicalize_path(sftp_.get(), path.c_str());
+    if (raw == nullptr) {
+        errorText = "sftp_canonicalize_path(" + path + ") failed: " + sftpErrorText(sftp_.get());
+        return {};
+    }
+    std::string result(raw);
+    ssh_string_free_char(raw);
+    return result;
+}
+
 // ------------------------------ 变更 ------------------------------
 
 bool SftpClient::mkdir(const std::string& path, uint32_t mode, std::string& errorText) {

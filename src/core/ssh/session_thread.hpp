@@ -72,6 +72,9 @@ struct AuthRequest {
     AuthKind kind = AuthKind::Password;
     std::string prompt;       // 提示文本（如 keyboard-interactive 的服务端指令）
     std::string username;     // 用户名提示
+    std::string host;         // 目标主机（跳板与目标机分别保存凭据时精确区分）
+    int port = 0;             // 目标端口（0 = 未指定）
+    bool isJumpHop = false;   // true = ProxyJump 前置跳板，false = 最终目标主机
     std::string fingerprint;  // SHA256 指纹（HostKeyUnknown / HostKeyChanged 时展示）
     bool secretEcho = true;   // false = 密码/口令类（UI 应掩码输入）
 };
