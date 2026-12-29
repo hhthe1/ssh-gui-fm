@@ -30,6 +30,12 @@ find_package(spdlog CONFIG REQUIRED)
 add_subdirectory(src/core)
 add_subdirectory(src/ui)
 
+# ---- 单元测试（Phase 1 T1.1 起：core 层纯 C++ 测试，CTest 集成；-DBUILD_TESTING=OFF 可关）----
+include(CTest)
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()
+
 add_executable(ssh-gui-fm
     src/main.cpp)
 target_link_libraries(ssh-gui-fm PRIVATE

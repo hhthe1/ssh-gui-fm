@@ -1,7 +1,9 @@
 # 纯 C++ 业务逻辑层（规格书 §3/§4）：严禁链接 Qt6::Widgets（本阶段完全不链接任何 Qt）。
 # Phase 0：静态库 + 核心依赖运行期探针（deps_probe，验收项①/③）。
+# Phase 1 T1.1：SessionThread 统一非阻塞事件循环骨架（ssh/session_thread）。
 add_library(ssh_gui_fm_core STATIC
-    deps_probe.cpp)
+    deps_probe.cpp
+    ssh/session_thread.cpp)
 add_library(ssh_gui_fm::core ALIAS ssh_gui_fm_core)
 
 target_include_directories(ssh_gui_fm_core PUBLIC

@@ -134,6 +134,10 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
 
+      - name: Unit tests (ctest)
+        # Phase 1 T1.1 起：core 层单元测试（SessionThread 事件循环骨架，13 用例）
+        run: ctest --test-dir build --output-on-failure
+
       - name: Smoke run (offscreen)
         shell: bash
         run: |
