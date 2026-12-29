@@ -12,3 +12,4 @@ CMakeUserPresets.json
 vcpkg_installed/
 aqtinstall.log
 *.log
+.dsh-acl-out/

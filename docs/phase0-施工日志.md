@@ -1,6 +1,6 @@
 # Phase 0 施工日志
 
-> 日期：2026-12-29 ｜ 状态：Phase 0 验收收口——本地验证全部通过（构建/冒烟/依赖探针/隔离护栏），CI 三平台绿灯待推送验证
+> 日期：2026-12-29 ｜ 状态：**Phase 0 闭环签字放行 ✅**（本地 Windows 全链路 + 云端 Linux/macOS 双绿，见 §7）
 > 规格依据：`c_gui_ssh_v2_1.md`（审计结论：无本质问题，批准开工）
 
 ## 1. 工具链实装清单（本机 Windows）
@@ -85,3 +85,19 @@ applocal-deps 自动部署：ssh.dll / libcrypto-3-x64.dll / SQLiteCpp.dll / sql
 - `6d6fa0c` README：一键构建脚本说明
 - `927f15e` CI：aqt host/arch 标记修正（mac / linux_gcc_64）+ prefix 发现与冒烟库路径加固
 - （CI 绿灯后的日志定稿提交：哈希见 git log 末条）
+
+## 7. Phase 0 闭环签字（2026-12-29，验收通过 → 放行 Phase 1）
+
+**验收证据汇总：**
+
+1. **云端 Linux/macOS 双绿**：GitHub Actions run **52510580974**（Linux ubuntu-24.04 + macOS macos-15 均成功），vcpkg 二进制缓存已落盘（后续 run 增量提速）；aqt master tarball 直装路线（坑 10）在 CI 实测成立。
+2. **本地 Windows 全链路验证通过**：CMake 配置 + Ninja 构建 + 离屏冒烟（§5）+ **[deps] 运行期探针**（§5.2：libssh 0.12.2/openssl、boost.asio 1_92、SQLite 3.55.0）+ core 静态库 Qt6 隔离护栏，全部实测通过。
+3. **`sftp_new_channel` 两参勘误（Phase 1 T1.1 强制遵守）**：libssh 0.12.2 实测签名为 **`sftp_session sftp_new_channel(ssh_session session, ssh_channel channel)` 两参**，且传入 channel 须已分配 subsystem（先 `ssh_channel_new` + `ssh_channel_open_session` + `ssh_channel_request_subsystem(channel, "sftp")`）；规格书 v2.1 §4 规则 1 / §5.4 的单参写法 `sftp_new_channel(session)` **不准确，以本勘误为准**（另见 §3 坑 9、§4 偏差表、§5.1）。非阻塞态追加 SFTP 的落地路径：短阻塞事务（remove_session → blocking → open channel + subsystem → `sftp_new_channel(session, channel)` → 恢复非阻塞 → add_session）或建连阻塞期一次性建好 SFTP 后再切入事件循环。
+
+**CI 验证分工调整（随本次收口提交生效）：**
+
+- 日常 push/PR：只跑 **Linux + macOS**（缓存暖后约 2 分钟拿到跨平台反馈）；
+- **Windows 云端改为按需**：`ci.yml` job 层 `if: matrix.os != 'windows-2022' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')`——仅手动 workflow_dispatch 或打 `v*` 版本 Tag（发版前）才跑，防"只有本机能编过"的隐性环境依赖；
+- 顺手修复：Windows 冒烟 `QT_BIN` 经 `cygpath -u` 统一转 unix 形式再入 PATH（Locate 步骤 prefix 改用 `cygpath -w` 确定性转换，替代 `pwd -W` 探测）；vcpkg 缓存步骤加 `save-always: true`。
+
+**结论：Phase 0 实质验收通过，正式签字放行，进入 Phase 1（T1.1 SessionThread 统一事件循环骨架）。**
