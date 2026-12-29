@@ -1,0 +1,12 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg/master/scripts/vcpkg.schema.json",
+  "name": "ssh-gui-fm",
+  "version": "0.1.0",
+  "dependencies": [
+    "libssh",
+    "boost-asio",
+    "sqlitecpp",
+    "spdlog",
+    "uchardet"
+  ]
+}

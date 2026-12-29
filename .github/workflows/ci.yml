@@ -1,0 +1,66 @@
+name: CI Smoke
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  # 与本地 Phase 0 锁定版本保持一致（aqtinstall 安装完成后按实际版本更新）
+  QT_VERSION: "6.11.1"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            qt_arch: win64_msvc2022_64
+          # x64 runner；arm64 使用 macos-15-arm64（首次推送后按 runner 实际标签校准）
+          - os: macos-15
+            qt_arch: clang_64
+          # Ubuntu 24.04 apt 的 qt6-base-dev 仅 6.4.2（< 6.5），弃用 apt，统一走 aqt
+          - os: ubuntu-24.04
+            qt_arch: linux_gcc_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install vcpkg
+        shell: bash
+        run: |
+          git clone https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.bat"
+          else
+            "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh"
+          fi
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: ${{ matrix.qt_arch }}
+          modules: qtsvg qtimageformats
+
+      - name: Set up MSVC (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_TOOLCHAIN_FILE=${{ runner.temp }}/vcpkg/scripts/buildsystems/vcpkg.cmake
+          -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Smoke run (offscreen)
+        shell: bash
+        run: |
+          export QT_QPA_PLATFORM=offscreen
+          export SSH_GUI_FM_SMOKE=1
+          ./build/ssh-gui-fm
