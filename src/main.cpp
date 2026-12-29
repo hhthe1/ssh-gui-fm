@@ -38,7 +38,7 @@ void initLogging() {
 
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
-    QApplication::setApplicationName(QStringLiteral(sshfm::core::kAppName));
+    QApplication::setApplicationName(QString::fromLatin1(sshfm::core::kAppName));
     QApplication::setApplicationVersion(QString::fromLatin1(sshfm::core::kAppVersion));
     QApplication::setOrganizationDomain("ssh-gui-fm.local");
 
