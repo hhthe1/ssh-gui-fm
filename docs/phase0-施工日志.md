@@ -38,7 +38,7 @@
 7. **Qt 镜像目录实测**（手动兜底路线备用）：包文件在 `qt6_6113/qt6_6113_msvc2022_64/<PackageUpdate目录>/<file>.7z`；kit 级 SHA1 `f6e05ca8...`、qtimageformats SHA1 `4498b497...`（6.11.3-0-202610220312）。py7zr 已随 aqt 安装可用于手动解压。
 8. **本机 pwsh 对无 BOM 文件按 GBK 读写（zh-CN locale 陷阱）**：对含中文的 UTF-8 源文件跑 `Get-Content`/`Set-Content` 会把中文变乱码，且乱码字节会**吞掉行尾换行**导致注释与代码合并、块结构破坏（main.cpp 实际踩中，已用 write 工具重写修复）。**团队规则：含非 ASCII 内容的文件一律用 write/apply_patch 工具读写；pwsh 仅用于 ASCII 场景。** 编译器/运行时不受影响（/utf-8 已启用，日志为正确 UTF-8）；仅 pwsh 显示层乱码。
 9. **sftp.h 文档与非阻塞设计（Phase 1 T1.1 必读）**：libssh 0.12.2 `sftp.h` 明确 `sftp_new` 与 `sftp_new_channel` 在创建时都要求 session **处于阻塞模式**（"must be in blocking mode since most sftp_* functions do not support the non-blocking API"）；且 `sftp_new_channel` 实际签名为 `(ssh_session, ssh_channel)` **两个参数**，传入的 channel 须**已分配 subsystem**（v2.1 §4 规则 1 / §5.4 的 `sftp_new_channel(session)` 单参写法不准确，Phase 1 需修正）。落地路径：在「短阻塞事务」中创建 SFTP 会话（规则 3 的 remove_session→blocking→创建→恢复模式；或先 open channel + request subsystem "sftp" 再挂载），传输阶段用 `sftp_file_set_nonblocking` + `sftp_aio_*`（aio 正是 SFTP 的非阻塞面，文档警告早于 aio 成熟）。
-10. **CI aqt 安装路径（核验员预判证实）**：PyPI aqtinstall 最新正式版 = 3.3.0（`pip index versions` 实测，无任何 3.3.1.dev*），install-qt-action@v4 默认 `aqtversion==3.3.*` 在 CI 必报 "No matching distribution" → ci.yml 已弃用该 action，改为**锁定 master commit 的 tarball 直装**（`4c759852b1108cc801d8e24979136b895b5155d4`，2026-12-29 master HEAD）+ Qt prefix 自动发现（find Qt6Config.cmake → CMAKE_PREFIX_PATH/QT_BIN）+ `VCPKG_DEFAULT_BINARY_CACHE` 二进制缓存（化解 boost-asio 50+ 子包每次全量编译）。
+10. **CI aqt 安装路径（核验员预判证实）**：PyPI aqtinstall 最新正式版 = 3.3.0（`pip index versions` 实测，无任何 3.3.1.dev*），install-qt-action@v4 默认 `aqtversion==3.3.*` 在 CI 必报 "No matching distribution" → ci.yml 已弃用该 action，改为**锁定 master commit 的 tarball 直装**（`4c759852b1108cc801d8e24979136b895b5155d4`，2026-12-29 master HEAD，HTTP 200 可达实测）+ Qt prefix 自动发现（find Qt6Config.cmake → CMAKE_PREFIX_PATH/QT_BIN，Windows 下经 cygpath 转换）+ `VCPKG_DEFAULT_BINARY_CACHE` 二进制缓存（化解 boost-asio 50+ 子包每次全量编译）。**aqt host/arch 标记经 `aqt list-qt` 实测修正**：合法 host = `{linux, linux_arm64, mac, windows, windows_arm64, all_os}`——macOS 是 **`mac`**（非 `macos`，写错必炸 CI）；6.11.3 实测 arch：mac=`clang_64`、linux=**`linux_gcc_64`**（非 `gcc_64`）、windows=`win64_msvc2022_64`；冒烟步骤在 Linux/macOS 补 `LD_LIBRARY_PATH`/`DYLD_LIBRARY_PATH` 指向 Qt bin。
 11. **本会话 pwsh 工具实为 Windows PowerShell 5.1**（5.1.26100）：这是坑 8 GBK 现象的根因；`tools/build.ps1` 已按 5.1 兼容编写（移除 `#Requires -Version 7.0`，未用 PS7-only 语法）。
 12. **libssh port 特性面**：vcpkg port 0.12.2 的 default-features 仅 `pcap`+`server`（无 core 特性；该 port 两个 feature 的描述文案上游写反了，勿被文字误导）→ 纯客户端收窄 = `"default-features": false`，已落实。
 
@@ -81,4 +81,7 @@ applocal-deps 自动部署：ssh.dll / libcrypto-3-x64.dll / SQLiteCpp.dll / sql
 - `f4eb2f6` Phase 0: project skeleton - CMake + vcpkg manifest + Qt6 shell + CI smoke workflow
 - `421b2d2` CI/README: align Qt acquisition with verified Phase 0 reality
 - `d7b2a08` Phase 0 收尾：QStringLiteral 修复 + 构建验证记录
-- （验收收口提交——依赖探针/隔离护栏/vcpkg 基线与收窄/卫生文件/CI 重写；哈希见 git log）
+- `3f77132` 验收收口：依赖探针 + core 静态库隔离护栏 + vcpkg 基线/libssh 收窄 + 卫生文件 + CI 重写
+- `6d6fa0c` README：一键构建脚本说明
+- `927f15e` CI：aqt host/arch 标记修正（mac / linux_gcc_64）+ prefix 发现与冒烟库路径加固
+- （CI 绿灯后的日志定稿提交：哈希见 git log 末条）
