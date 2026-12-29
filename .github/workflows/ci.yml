@@ -29,9 +29,10 @@ jobs:
             qt_host: windows
             qt_arch: win64_msvc2022_64
           # x64 runner label per 2026-12 research; if GitHub flips macos-15 to arm64,
-          # switch this entry to macos-15-arm64 + clang_arm64 (calibrate on first run).
+          # switch the runner label (e.g. macos-15-arm64) and calibrate the arch on first run.
+          # NOTE: aqt host token for macOS is "mac" (valid: linux|linux_arm64|mac|windows|windows_arm64).
           - os: macos-15
-            qt_host: macos
+            qt_host: mac
             qt_arch: clang_64
             # Force x86_64 so the build matches the clang_64 Qt libs even if the
             # runner image is arm64 (Rosetta executes the x64 smoke binary).
@@ -39,7 +40,7 @@ jobs:
           # ubuntu-24.04 apt qt6-base-dev is 6.4.2 (< 6.5 required) -> always aqt.
           - os: ubuntu-24.04
             qt_host: linux
-            qt_arch: gcc_64
+            qt_arch: linux_gcc_64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -77,9 +78,11 @@ jobs:
       - name: Locate Qt prefix, export CMAKE_PREFIX_PATH and QT_BIN
         shell: bash
         run: |
-          qtcfg=$(find "$RUNNER_TEMP/Qt" -name Qt6Config.cmake -path "*/lib/cmake/Qt6/*" | head -n 1)
+          qtroot="$RUNNER_TEMP/Qt"
+          if [ "$RUNNER_OS" = "Windows" ]; then qtroot=$(cygpath -u "$qtroot"); fi
+          qtcfg=$(find "$qtroot" -name Qt6Config.cmake -path "*/lib/cmake/Qt6/*" | head -n 1)
           if [ -z "$qtcfg" ]; then
-            echo "::error::Qt6Config.cmake not found under $RUNNER_TEMP/Qt"
+            echo "::error::Qt6Config.cmake not found under Qt root"
             exit 1
           fi
           prefix=$(cd "$(dirname "$qtcfg")/../../.." && (pwd -W 2>/dev/null || pwd))
@@ -105,6 +108,8 @@ jobs:
         shell: bash
         run: |
           export PATH="$QT_BIN:$PATH"
+          if [ "$RUNNER_OS" = "Linux" ]; then export LD_LIBRARY_PATH="$QT_BIN:$LD_LIBRARY_PATH"; fi
+          if [ "$RUNNER_OS" = "macOS" ]; then export DYLD_LIBRARY_PATH="$QT_BIN:$DYLD_LIBRARY_PATH"; fi
           export QT_QPA_PLATFORM=offscreen
           export SSH_GUI_FM_SMOKE=1
           ./build/ssh-gui-fm
