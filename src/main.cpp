@@ -22,6 +22,7 @@
 
 #include "core/app_info.hpp"
 #include "core/deps_probe.hpp"
+#include "core/profile/profile_store.hpp"
 #include "ui/main_window.hpp"
 #include "ui/theme.hpp"
 
@@ -83,10 +84,22 @@ int main(int argc, char* argv[]) {
     QApplication::setApplicationName(QString::fromLatin1(sshfm::core::kAppName));
     QApplication::setApplicationVersion(QString::fromLatin1(sshfm::core::kAppVersion));
     QApplication::setOrganizationDomain("ssh-gui-fm.local");
+    // 在创建 MainWindow 之前加载界面语言，确保全部菜单/标签/工具栏/对话框一致生效
+    sshfm::ui::UiLanguage bootLang = sshfm::ui::UiLanguage::ZhCn;
+    bool bootLangOk = true;
+    {
+        const QString dbPath = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
+                                   .filePath(QStringLiteral("profiles.db"));
+        sshfm::core::profile::ProfileStore bootStore(dbPath.toStdString());
+        bootLang = sshfm::ui::loadUiLanguage(&bootStore);
+        bootLangOk = sshfm::ui::applyAppLanguage(app, bootLang);
+    }
     sshfm::ui::applyAppTheme(app);
 
     initLogging();
     spdlog::info("{} {} 启动 (starting)", sshfm::core::kAppDisplayName, sshfm::core::kAppVersion);
+    spdlog::info("[i18n] language={} loaded={}",
+                 sshfm::ui::uiLanguageKey(bootLang).toStdString(), bootLangOk);
     logDepsProbe();
 
     sshfm::ui::MainWindow window;

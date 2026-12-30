@@ -24,7 +24,7 @@ AuthDialog::AuthDialog(const AuthRequest& request, QWidget* parent)
 
     if (!request_.username.empty()) {
         auto* userLabel =
-            new QLabel(QStringLiteral("用户: %1").arg(QString::fromStdString(request_.username)), this);
+            new QLabel(tr("用户: %1").arg(QString::fromStdString(request_.username)), this);
         layout->addWidget(userLabel);
     }
 
@@ -44,10 +44,10 @@ AuthDialog::AuthDialog(const AuthRequest& request, QWidget* parent)
 
 QString AuthDialog::titleFor(AuthKind kind) const {
     switch (kind) {
-    case AuthKind::Password:              return QStringLiteral("密码认证");
-    case AuthKind::Passphrase:            return QStringLiteral("私钥口令");
-    case AuthKind::KeyboardInteractive:   return QStringLiteral("键盘交互认证 (2FA)");
-    default:                              return QStringLiteral("认证");
+    case AuthKind::Password:              return tr("密码认证");
+    case AuthKind::Passphrase:            return tr("私钥口令");
+    case AuthKind::KeyboardInteractive:   return tr("键盘交互认证 (2FA)");
+    default:                              return tr("认证");
     }
 }
 

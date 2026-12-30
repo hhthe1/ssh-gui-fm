@@ -189,13 +189,13 @@ void releaseTunnelMutex(void*& mutexHandle) {
 
 QString tunnelStatusDisplayName(TunnelStatus status) {
     switch (status) {
-    case TunnelStatus::Stopped:        return QStringLiteral("已停止");
-    case TunnelStatus::Starting:       return QStringLiteral("启动中");
-    case TunnelStatus::Running:        return QStringLiteral("运行中");
-    case TunnelStatus::ManagedByOther: return QStringLiteral("运行中（其他窗口）");
-    case TunnelStatus::Failed:         return QStringLiteral("失败");
+    case TunnelStatus::Stopped:        return QCoreApplication::translate("sshfm::ui::TunnelManager", "已停止");
+    case TunnelStatus::Starting:       return QCoreApplication::translate("sshfm::ui::TunnelManager", "启动中");
+    case TunnelStatus::Running:        return QCoreApplication::translate("sshfm::ui::TunnelManager", "运行中");
+    case TunnelStatus::ManagedByOther: return QCoreApplication::translate("sshfm::ui::TunnelManager", "运行中（其他窗口）");
+    case TunnelStatus::Failed:         return QCoreApplication::translate("sshfm::ui::TunnelManager", "失败");
     }
-    return QStringLiteral("已停止");
+    return QCoreApplication::translate("sshfm::ui::TunnelManager", "已停止");
 }
 
 QString formatTunnelSpec(const core::profile::SshTunnel& t) {

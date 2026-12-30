@@ -417,3 +417,39 @@
   3. **日志文件隔离**（[main.cpp](file:///<REPO_ROOT>/src/main.cpp)）：经 `Local\ssh-gui-fm-primary-log` 互斥量区分主/副实例，副实例自动写入 `ssh-gui-fm-<pid>.log`，避免 Windows 下 `rotating_file_sink` 轮转文件锁冲突；
   4. **自动更新防文件占用**（[auto_updater.cpp](file:///<REPO_ROOT>/src/ui/auto_updater.cpp)）：PowerShell 自更新脚本额外等待全部 `ssh-gui-fm` 进程退出（上限 60s）后再覆盖安装。
 - **验证与同步**：`tools\build.ps1 -NoSmoke` → **`BUILD OK`**（**0 `/W4` 与链接告警**）；已同步至 `dist\` 与 `<RELEASE_DIR>\`（`ssh-gui-fm.exe` `1,642,496 B`，SHA-256 `0A40FC71831B15289A169A42474B815C246C5E45AFAD03E883E8FFB068946A22`）；冒烟测试 `exit 0`。
+
+## 15. 中/英文界面切换（Qt 内嵌翻译）与 Inno Setup 安装包（2026-12-30）
+
+### 15.1 完整英文版与主题页语言切换
+
+- **翻译资源与提取**：
+  - 将 `src/ui/` 内全部 81 处硬编码中文 `QStringLiteral` 统一转换为 `tr()` / `QCoreApplication::translate(...)`（保持 `RemoteFsModel` 仅依赖 `Qt6::Core`）；
+  - 使用 `lupdate.exe` 提取 523 条源码文案生成 [sshfm_en_US.ts](file:///<REPO_ROOT>/src/ui/i18n/sshfm_en_US.ts)，补全 Qt 运行时真实命名空间上下文（`sshfm::ui::*`），人工校对完成 **523 / 523** 条英译并经 `lrelease.exe` 编译为 [sshfm_en_US.qm](file:///<REPO_ROOT>/src/ui/i18n/sshfm_en_US.qm)（`67,358 B`）；
+  - 通过 [sshfm_i18n.qrc](file:///<REPO_ROOT>/src/ui/i18n/sshfm_i18n.qrc) 直接内嵌进可执行文件，无需额外随包分发外部 `.qm` 文件。
+- **持久化与切换入口**：
+  - [theme.hpp](file:///<REPO_ROOT>/src/ui/theme.hpp) / [theme.cpp](file:///<REPO_ROOT>/src/ui/theme.cpp)：新增 `UiLanguage::{ZhCn, EnUs}`、`loadUiLanguage()`、`applyAppLanguage()`（`app_settings` 键 `ui_language`）；
+  - [main.cpp](file:///<REPO_ROOT>/src/main.cpp)：在构造 `MainWindow` 前加载对应语言包，确保菜单/工具栏/标签页/表头/对话框一致生效；
+  - [settings_dialog.cpp](file:///<REPO_ROOT>/src/ui/dialogs/settings_dialog.cpp)：在「主题」页新增「界面语言 / Language」下拉（`简体中文` / `English`）；
+  - [main_window.cpp](file:///<REPO_ROOT>/src/ui/main_window.cpp)：保存切换语言后提示是否立即重启以完整应用新语言（重启前自动检查未保存标签与关闭托管隧道）。
+
+### 15.2 Inno Setup 安装包（替代需要 OSMF EULA 的 WiX v7）
+
+- 新增 [ssh-gui-fm.iss](file:///<REPO_ROOT>/tools/installer/ssh-gui-fm.iss) 与 [build_installer.ps1](file:///<REPO_ROOT>/tools/build_installer.ps1)（已将 `dist-installer/` 加入 `.gitignore`）：
+  - 基于 Inno Setup 6.7.3，自动读取 `kAppVersion`、拒绝打包 `.db`/`.log`/`.pdb`/`.cmd`；
+  - 安装至 `Program Files\ssh-gui-fm\`，创建开始菜单快捷方式、卸载入口与可选桌面快捷方式，自动关闭运行中实例，卸载保留 `%APPDATA%\ssh-gui-fm\` 用户数据。
+
+### 15.3 构建、同步与验证
+
+- **应用构建**：`tools\build.ps1 -NoSmoke` → **`BUILD OK`**（**0 `/W4` 与链接告警**）；
+- **同步与冒烟**：已同步至 `dist\` 与 `<RELEASE_DIR>\`（`ssh-gui-fm.exe` `1,643,520 B`，SHA-256 `B0C90512EBF881690CE89530ADFD589EFB482CB6798F45F0303D53E16A970DE2`）；冒烟测试 **`exit 0`**；
+- **安装包构建**：`tools\build_installer.ps1` → **`ssh-gui-fm-v0.2.0-win64-setup.exe`**（`20,995,773 B`，SHA-256 `B9D152D2DC8CB473A8335D87F732137B5D7DB7261A6B3DAA992D36C2B3758013`）。
+
+### 15.4 修复英文语言包未生效（静态库 `.qrc` 裁剪）
+
+- **根因**：`sshfm_i18n.qrc` 编入静态库 `ssh_gui_fm_ui.lib`，因未显式调用 `Q_INIT_RESOURCE(sshfm_i18n)`，MSVC 链接器裁剪了 `qrc_sshfm_i18n.cpp.obj`，导致 `:/i18n/sshfm_en_US.qm` 加载失败（静默回退中文）。
+- **修复**：在 [theme.cpp](file:///<REPO_ROOT>/src/ui/theme.cpp) 新增 `ensureSshfmI18nResource()` 调用 `Q_INIT_RESOURCE(sshfm_i18n)`，并让 `applyAppLanguage()` 返回 `bool` 经 [main.cpp](file:///<REPO_ROOT>/src/main.cpp) 输出 `[i18n] language=... loaded=...` 日志。
+- **验证与重打包**：
+  - `tools\build.ps1 -NoSmoke` → **`BUILD OK`**（**0 `/W4` 与链接告警**）；
+  - 二进制确认包含 UTF-16BE `i18n` 与 `sshfm_en_US` 资源条目；
+  - 实测以 `ui_language='en_US'` 启动桌面发布版：`[i18n] language=en_US loaded=true`，冒烟测试 `exit 0`（随后恢复用户原 `zh_CN` 设置）；
+  - 已同步 `dist\` 与 `<RELEASE_DIR>\`（`ssh-gui-fm.exe` `1,665,024 B`，SHA-256 `A258E5FAF1E2D6F89DE84AFDDAF62CADAD079811FF2C0D9E213B2C7B9AC5CDCE`）并重打 [ssh-gui-fm-v0.2.0-win64-setup.exe](file:///<REPO_ROOT>/dist-installer/ssh-gui-fm-v0.2.0-win64-setup.exe)（`21,015,758 B`，SHA-256 `A89E067D305BE7174F7130527DCFCAEF5CD918668ED227C9D7141F7A925ACAEC`）。

@@ -1,6 +1,7 @@
 #include "ui/scp_transfer.hpp"
 #include "ui/terminal_launcher.hpp"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -38,8 +39,8 @@ TransferMode transferModeFromKey(const QString& key) {
 
 QString transferModeDisplayName(TransferMode mode) {
     return (mode == TransferMode::Scp)
-               ? QStringLiteral("系统 scp.exe（OpenSSH）")
-               : QStringLiteral("libssh SFTP（默认，异步滑窗）");
+               ? QCoreApplication::translate("sshfm::ui", "系统 scp.exe（OpenSSH）")
+               : QCoreApplication::translate("sshfm::ui", "libssh SFTP（默认，异步滑窗）");
 }
 
 TransferMode loadTransferMode(const core::profile::ProfileStore* store) {
@@ -55,7 +56,7 @@ bool saveTransferMode(core::profile::ProfileStore* store,
                       TransferMode mode,
                       QString& errorOut) {
     if (store == nullptr) {
-        errorOut = QStringLiteral("配置数据库不可用");
+        errorOut = QCoreApplication::translate("sshfm::ui", "配置数据库不可用");
         return false;
     }
     std::string err;
@@ -215,7 +216,9 @@ QProcess* startScpTransfer(
     const QString scpExe = findScpExecutable();
     if (scpExe.isEmpty()) {
         if (onFinished) {
-            onFinished(false, -1, QStringLiteral("未找到系统 scp.exe（请确认已安装 Windows OpenSSH 客户端）"));
+            onFinished(false, -1,
+                       QCoreApplication::translate("sshfm::ui",
+                                                   "未找到系统 scp.exe（请确认已安装 Windows OpenSSH 客户端）"));
         }
         return nullptr;
     }
@@ -245,7 +248,7 @@ QProcess* startScpTransfer(
                              return;
                          }
                          *finished = true;
-                         const QString msg = QStringLiteral("启动 scp.exe 失败：%1")
+                         const QString msg = QCoreApplication::translate("sshfm::ui", "启动 scp.exe 失败：%1")
                                                  .arg(proc->errorString());
                          if (onFinished) {
                              onFinished(false, -1, msg);
@@ -266,8 +269,8 @@ QProcess* startScpTransfer(
                 errText = QString::fromUtf8(*output).trimmed();
                 if (errText.isEmpty()) {
                     errText = (status == QProcess::CrashExit)
-                                  ? QStringLiteral("scp.exe 被中断或异常退出")
-                                  : QStringLiteral("scp.exe 退出码 %1").arg(exitCode);
+                                  ? QCoreApplication::translate("sshfm::ui", "scp.exe 被中断或异常退出")
+                                  : QCoreApplication::translate("sshfm::ui", "scp.exe 退出码 %1").arg(exitCode);
                 }
             }
             if (onFinished) {

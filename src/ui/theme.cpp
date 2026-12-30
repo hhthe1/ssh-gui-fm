@@ -1,19 +1,27 @@
 #include "ui/theme.hpp"
 
 #include <QApplication>
+#include <QCoreApplication>
 #include <QPainter>
 #include <QPalette>
+#include <QTranslator>
 
 #include <algorithm>
 #include <cmath>
 
 #include "core/profile/profile_store.hpp"
 
+// 静态库链接防裁剪：显式引用 qInitResources_sshfm_i18n 确保内嵌 .qm 资源不被 MSVC 剥离
+static void ensureSshfmI18nResource() {
+    Q_INIT_RESOURCE(sshfm_i18n);
+}
+
 namespace sshfm::ui {
 
 namespace {
 
 constexpr const char* kKeyPreset = "theme_preset";
+constexpr const char* kKeyLanguage = "ui_language";
 constexpr const char* kKeyAccent = "theme_accent";
 constexpr const char* kKeyWindowBg = "theme_window_bg";
 constexpr const char* kKeySurfaceBg = "theme_surface_bg";
@@ -75,11 +83,55 @@ ThemePreset themePresetFromKey(const QString& key) {
 
 QString themePresetDisplayName(ThemePreset preset) {
     switch (preset) {
-    case ThemePreset::Light:  return QStringLiteral("浅色（One Light）");
-    case ThemePreset::Dark:   return QStringLiteral("深色（One Dark）");
-    case ThemePreset::Custom: return QStringLiteral("自定义");
+    case ThemePreset::Light:  return QCoreApplication::translate("sshfm::ui", "浅色（One Light）");
+    case ThemePreset::Dark:   return QCoreApplication::translate("sshfm::ui", "深色（One Dark）");
+    case ThemePreset::Custom: return QCoreApplication::translate("sshfm::ui", "自定义");
     }
-    return QStringLiteral("浅色（One Light）");
+    return QCoreApplication::translate("sshfm::ui", "浅色（One Light）");
+}
+
+QString uiLanguageKey(UiLanguage lang) {
+    return (lang == UiLanguage::EnUs) ? QStringLiteral("en_US") : QStringLiteral("zh_CN");
+}
+
+UiLanguage uiLanguageFromKey(const QString& key) {
+    return (key.trimmed().toLower().startsWith(QLatin1String("en")))
+               ? UiLanguage::EnUs
+               : UiLanguage::ZhCn;
+}
+
+QString uiLanguageDisplayName(UiLanguage lang) {
+    return (lang == UiLanguage::EnUs) ? QStringLiteral("English")
+                                      : QStringLiteral("简体中文");
+}
+
+UiLanguage loadUiLanguage(const core::profile::ProfileStore* store) {
+    if (store == nullptr) {
+        return UiLanguage::ZhCn;
+    }
+    std::string err;
+    return uiLanguageFromKey(QString::fromStdString(store->getSetting(kKeyLanguage, err)));
+}
+
+bool applyAppLanguage(QApplication& app, UiLanguage lang) {
+    ensureSshfmI18nResource();
+    static QTranslator* s_translator = nullptr;
+    if (s_translator != nullptr) {
+        app.removeTranslator(s_translator);
+        delete s_translator;
+        s_translator = nullptr;
+    }
+    if (lang == UiLanguage::EnUs) {
+        auto* tr = new QTranslator(&app);
+        if (tr->load(QStringLiteral(":/i18n/sshfm_en_US.qm"))) {
+            app.installTranslator(tr);
+            s_translator = tr;
+            return true;
+        }
+        delete tr;
+        return false;
+    }
+    return true;
 }
 
 ThemeSettings lightThemePreset() {
@@ -142,6 +194,7 @@ ThemeSettings loadThemeSettings(const core::profile::ProfileStore* store) {
     s.sidebarBgImage = QString::fromStdString(store->getSetting(kKeySidebarBgImg, err));
     s.sidebarBgOpacity = parseClampedInt(store->getSetting(kKeySidebarBgOpacity, err), 22, 0, 100);
     s.windowOpacity = parseClampedInt(store->getSetting(kKeyWindowOpacity, err), 100, 40, 100);
+    s.language = loadUiLanguage(store);
     return s;
 }
 
@@ -149,7 +202,7 @@ bool saveThemeSettings(core::profile::ProfileStore* store,
                        const ThemeSettings& settings,
                        QString& errorOut) {
     if (store == nullptr) {
-        errorOut = QStringLiteral("配置数据库不可用");
+        errorOut = QCoreApplication::translate("sshfm::ui", "配置数据库不可用");
         return false;
     }
     std::string err;
@@ -161,6 +214,7 @@ bool saveThemeSettings(core::profile::ProfileStore* store,
         return true;
     };
     if (!put(kKeyPreset, themePresetKey(settings.preset).toStdString())) return false;
+    if (!put(kKeyLanguage, uiLanguageKey(settings.language).toStdString())) return false;
     if (!put(kKeyAccent, settings.accentColor.trimmed().toStdString())) return false;
     if (!put(kKeyWindowBg, settings.windowBg.trimmed().toStdString())) return false;
     if (!put(kKeySurfaceBg, settings.surfaceBg.trimmed().toStdString())) return false;

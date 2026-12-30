@@ -221,7 +221,7 @@ void SessionController::onConnectFinished(std::uint64_t generation, ConnectResul
     // T1.1：阻塞态完成的会话切入非阻塞统一事件循环
     thread_->adoptBlockingSession(connectResult_.session.get(), connectResult_.event.get());
     if (!thread_->start()) {
-        lastError_ = QStringLiteral("SessionThread 启动失败");
+        lastError_ = tr("SessionThread 启动失败");
         state_ = ConnState::Disconnected;
         enterDisconnected();  // 清理已接管的会话（P0 顺序）
         emit connectionStateChanged();

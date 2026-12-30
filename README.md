@@ -2,7 +2,7 @@
 
 轻量、现代的 **SSH / SFTP 远程文件管理器与代码编辑器**——基于 **C++20 + Qt 6 Widgets + libssh** 原生构建。纯本地运行，无需在远程服务器安装任何 agent。
 
-- **当前版本**：`v0.2.0`
+- **当前版本**：`v0.3.0`
 - **当前平台**：Windows 10 / 11 x64（核心层 `src/core` 零 Qt 依赖，保留跨平台演进架构）
 - **许可证**：[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE) — **MIT + No Capture License (`MITNC-1.1`)**，见 [LICENSE](LICENSE)（允许商用、修改与分发；仅排除符合条款所列行为的 AI 实验室，并保留 EU 2019/790 Art. 4(3) TDM 权利）
 
@@ -29,7 +29,7 @@
   - 每个标签独立维护撤销/重做、光标、滚动、语法高亮与未保存状态（`Ctrl+S` 保存，保留 UTF-8 BOM 与 CRLF/LF 行尾）
   - 自动识别 23 种编程语言/配置格式（C/C++、Java、Python、JS/TS、Go、Rust、C#、Shell、PowerShell、CMake、JSON、YAML、TOML/INI、HTML/XML、CSS/QSS、SQL、Markdown 等）
   - 行号栏、当前行高亮、括号配对高亮、彩虹括号、智能缩进、`Ctrl+F` 查找高亮
-  - **全局主题引擎**（「文件 → 设置 → 主题」）：浅色（One Light）/ 深色（One Dark）/ 自定义全局配色，覆盖整个软件界面；支持分别设置编辑窗口与侧边栏背景图及透明度、窗口整体透明度（即时应用/预览与持久化）
+  - **全局主题引擎与多语言**（「文件 → 设置 → 主题」）：浅色（One Light）/ 深色（One Dark）/ 自定义全局配色，覆盖整个软件界面；支持编辑窗口与侧边栏背景图及透明度、窗口整体透明度；支持 **简体中文 / English** 内嵌语言包一键切换（保存后重启完整生效）
   - 图片阅览支持 PNG / JPG / GIF / BMP / WebP / ICO / TIFF / SVG，透明棋盘格衬底与缩放控制
 - **一键外部终端**
   - 工具栏一键打开外部终端（支持 PowerShell / Windows Terminal / CMD / Tabby / 自定义）
@@ -64,7 +64,9 @@ C:\Qt\6.11.3\msvc2022_64\bin\windeployqt.exe --release dist\ssh-gui-fm.exe
 
 ## 运行与发布包
 
-下载 GitHub Release 中的 `ssh-gui-fm-v0.2.0-win64.zip` 解压后，直接双击 `ssh-gui-fm.exe` 即可运行（请保持 `sshfm-askpass.exe` 与 DLL 文件在同一目录）。
+在 GitHub Release 提供两种安装包：
+- **安装版（推荐）**：`ssh-gui-fm-v0.3.0-win64-setup.exe`（Inno Setup，支持开始菜单/桌面快捷方式、干净卸载并保留 `%APPDATA%\ssh-gui-fm\` 配置）
+- **便携版**：`ssh-gui-fm-v0.3.0-win64.zip` 解压后直接双击 `ssh-gui-fm.exe` 即可运行（请保持 `sshfm-askpass.exe` 与 DLL 文件在同一目录）
 
 ## 安全说明
 

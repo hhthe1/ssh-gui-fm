@@ -1,5 +1,6 @@
 #include "ui/transfer_queue_panel.hpp"
 
+#include <QCoreApplication>
 #include <QHBoxLayout>
 #include <QFrame>
 #include <QLabel>
@@ -16,19 +17,18 @@ namespace sshfm::ui {
 namespace {
 
 QString dirText(TransferQueuePanel::Direction d) {
-    // QStringLiteral（源/执行字符集 UTF-8）——不得用 QLatin1String 包 UTF-8 字节：
-    // 会逐字节按 Latin-1 误解码（"↑ 上传" → "â□□ ä¸□ä¼"，实机实证）。
-    return d == TransferQueuePanel::Direction::Upload ? QStringLiteral("↑ 上传")
-                                                      : QStringLiteral("↓ 下载");
+    return d == TransferQueuePanel::Direction::Upload
+               ? QCoreApplication::translate("sshfm::ui::TransferQueuePanel", "↑ 上传")
+               : QCoreApplication::translate("sshfm::ui::TransferQueuePanel", "↓ 下载");
 }
 
 QString stateText(TransferQueuePanel::JobState s) {
     switch (s) {
-    case TransferQueuePanel::JobState::Queued:   return QStringLiteral("排队中");
-    case TransferQueuePanel::JobState::Running:  return QStringLiteral("传输中");
-    case TransferQueuePanel::JobState::Done:     return QStringLiteral("完成");
-    case TransferQueuePanel::JobState::Cancelled:return QStringLiteral("已取消");
-    case TransferQueuePanel::JobState::Failed:   return QStringLiteral("失败");
+    case TransferQueuePanel::JobState::Queued:   return QCoreApplication::translate("sshfm::ui::TransferQueuePanel", "排队中");
+    case TransferQueuePanel::JobState::Running:  return QCoreApplication::translate("sshfm::ui::TransferQueuePanel", "传输中");
+    case TransferQueuePanel::JobState::Done:     return QCoreApplication::translate("sshfm::ui::TransferQueuePanel", "完成");
+    case TransferQueuePanel::JobState::Cancelled:return QCoreApplication::translate("sshfm::ui::TransferQueuePanel", "已取消");
+    case TransferQueuePanel::JobState::Failed:   return QCoreApplication::translate("sshfm::ui::TransferQueuePanel", "失败");
     }
     return {};
 }

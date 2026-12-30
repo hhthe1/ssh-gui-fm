@@ -48,7 +48,8 @@ add_library(ssh_gui_fm_ui STATIC
     terminal_launcher.cpp
     terminal_launcher.hpp
     transfer_queue_panel.cpp
-    transfer_queue_panel.hpp)
+    transfer_queue_panel.hpp
+    i18n/sshfm_i18n.qrc)
 add_library(ssh_gui_fm::ui ALIAS ssh_gui_fm_ui)
 
 target_include_directories(ssh_gui_fm_ui PUBLIC

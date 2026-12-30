@@ -369,13 +369,13 @@ TerminalPreset terminalPresetFromKey(const QString& key) {
 
 QString terminalPresetDisplayName(TerminalPreset preset) {
     switch (preset) {
-    case TerminalPreset::PowerShell:      return QStringLiteral("系统 PowerShell");
+    case TerminalPreset::PowerShell:      return QCoreApplication::translate("sshfm::ui", "系统 PowerShell");
     case TerminalPreset::WindowsTerminal: return QStringLiteral("Windows Terminal (wt)");
-    case TerminalPreset::Cmd:             return QStringLiteral("命令提示符 (CMD)");
+    case TerminalPreset::Cmd:             return QCoreApplication::translate("sshfm::ui", "命令提示符 (CMD)");
     case TerminalPreset::Tabby:           return QStringLiteral("Tabby");
-    case TerminalPreset::Custom:          return QStringLiteral("自定义终端");
+    case TerminalPreset::Custom:          return QCoreApplication::translate("sshfm::ui", "自定义终端");
     }
-    return QStringLiteral("系统 PowerShell");
+    return QCoreApplication::translate("sshfm::ui", "系统 PowerShell");
 }
 
 TerminalSettings loadTerminalSettings(const core::profile::ProfileStore* store) {
@@ -397,7 +397,7 @@ bool saveTerminalSettings(core::profile::ProfileStore* store,
                           const TerminalSettings& settings,
                           QString& errorOut) {
     if (store == nullptr) {
-        errorOut = QStringLiteral("配置数据库不可用");
+        errorOut = QCoreApplication::translate("sshfm::ui", "配置数据库不可用");
         return false;
     }
     std::string err;
@@ -536,12 +536,12 @@ bool launchExternalTerminal(const TerminalSettings& settings,
                             const QString& remoteDir,
                             QString& errorOut) {
     if (params.host.empty() && params.sshAlias.empty()) {
-        errorOut = QStringLiteral("当前没有有效的 SSH 连接目标。");
+        errorOut = QCoreApplication::translate("sshfm::ui", "当前没有有效的 SSH 连接目标。");
         return false;
     }
     const QString exe = resolveTerminalExecutable(settings);
     if (exe.isEmpty()) {
-        errorOut = QStringLiteral("未找到终端程序：%1，请在「文件 → 设置」中选择终端或指定路径。")
+        errorOut = QCoreApplication::translate("sshfm::ui", "未找到终端程序：%1，请在「文件 → 设置」中选择终端或指定路径。")
                        .arg(terminalPresetDisplayName(settings.preset));
         return false;
     }
@@ -558,14 +558,14 @@ bool launchExternalTerminal(const TerminalSettings& settings,
         ShellExecuteW(nullptr, L"open", wExe.c_str(), wArgs.c_str(), nullptr, SW_SHOWNORMAL);
     const auto code = reinterpret_cast<qintptr>(rc);
     if (code <= 32) {
-        errorOut = QStringLiteral("启动终端失败（ShellExecute 错误码 %1）：\n%2 %3")
+        errorOut = QCoreApplication::translate("sshfm::ui", "启动终端失败（ShellExecute 错误码 %1）：\n%2 %3")
                        .arg(code)
                        .arg(exe, args);
         return false;
     }
     return true;
 #else
-    errorOut = QStringLiteral("当前平台不支持外部终端启动。");
+    errorOut = QCoreApplication::translate("sshfm::ui", "当前平台不支持外部终端启动。");
     return false;
 #endif
 }

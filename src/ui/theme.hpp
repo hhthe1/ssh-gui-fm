@@ -28,8 +28,14 @@ enum class ThemePreset {
     Custom,
 };
 
+enum class UiLanguage {
+    ZhCn,
+    EnUs,
+};
+
 struct ThemeSettings {
     ThemePreset preset = ThemePreset::Light;
+    UiLanguage language = UiLanguage::ZhCn;
     QString accentColor = QStringLiteral("#2563EB");
     QString windowBg = QStringLiteral("#F8FAFC");
     QString surfaceBg = QStringLiteral("#FFFFFF");
@@ -45,6 +51,13 @@ struct ThemeSettings {
 QString themePresetKey(ThemePreset preset);
 ThemePreset themePresetFromKey(const QString& key);
 QString themePresetDisplayName(ThemePreset preset);
+
+QString uiLanguageKey(UiLanguage lang);
+UiLanguage uiLanguageFromKey(const QString& key);
+QString uiLanguageDisplayName(UiLanguage lang);
+UiLanguage loadUiLanguage(const core::profile::ProfileStore* store);
+/// 安装/卸载语言翻译器；返回是否成功就绪。
+bool applyAppLanguage(QApplication& app, UiLanguage lang);
 
 ThemeSettings lightThemePreset();
 ThemeSettings darkThemePreset();

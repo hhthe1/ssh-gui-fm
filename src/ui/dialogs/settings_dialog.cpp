@@ -160,6 +160,15 @@ void SettingsDialog::setupThemeTab(QWidget* page, const ThemeSettings& initialTh
     themePresetCombo_->setCurrentIndex(pIdx >= 0 ? pIdx : 0);
     cf->addRow(tr("主题预设:"), themePresetCombo_);
 
+    languageCombo_ = new QComboBox(colorGroup);
+    languageCombo_->addItem(uiLanguageDisplayName(UiLanguage::ZhCn),
+                            uiLanguageKey(UiLanguage::ZhCn));
+    languageCombo_->addItem(uiLanguageDisplayName(UiLanguage::EnUs),
+                            uiLanguageKey(UiLanguage::EnUs));
+    const int lIdx = languageCombo_->findData(uiLanguageKey(initialTheme.language));
+    languageCombo_->setCurrentIndex(lIdx >= 0 ? lIdx : 0);
+    cf->addRow(tr("界面语言 / Language:"), languageCombo_);
+
     auto* colorGrid = new QHBoxLayout();
     auto makeColorCell = [&](const QString& label, QPushButton*& btn) {
         auto* cell = new QVBoxLayout();
@@ -329,6 +338,7 @@ TransferMode SettingsDialog::transferMode() const {
 ThemeSettings SettingsDialog::themeSettings() const {
     ThemeSettings s = theme_;
     s.preset = themePresetFromKey(themePresetCombo_->currentData().toString());
+    s.language = uiLanguageFromKey(languageCombo_->currentData().toString());
     s.editorBgImage = editorBgEdit_->text().trimmed();
     s.editorBgOpacity = editorBgOpacitySlider_->value();
     s.sidebarBgImage = sidebarBgEdit_->text().trimmed();

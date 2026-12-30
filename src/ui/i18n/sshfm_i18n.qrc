@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/i18n">
+        <file alias="sshfm_en_US.qm">sshfm_en_US.qm</file>
+    </qresource>
+</RCC>

@@ -1446,7 +1446,7 @@ void MainWindow::startUploadDirectory(const QString& localPath) {
     const std::string remoteTarget =
         core::sftp::joinRemotePath(model_->currentPathRaw(), fi.fileName().toStdString());
 
-    const int jobId = transferPanel_->addJob(fi.fileName() + QStringLiteral("（目录）"),
+    const int jobId = transferPanel_->addJob(fi.fileName() + tr("（目录）"),
                                              TransferQueuePanel::Direction::Upload,
                                              0);  // 总量未知
     auto cancel = std::make_shared<std::atomic_bool>(false);
@@ -1726,7 +1726,7 @@ void MainWindow::startDownloadDirectory(const std::string& remotePath, const QSt
     if (!isConnected()) {
         return;
     }
-    const int jobId = transferPanel_->addJob(remoteName + QStringLiteral("（目录）"),
+    const int jobId = transferPanel_->addJob(remoteName + tr("（目录）"),
                                              TransferQueuePanel::Direction::Download, 0);
     auto cancel = std::make_shared<std::atomic_bool>(false);
     transferCancelFlags_[jobId] = cancel;
@@ -2388,7 +2388,7 @@ void MainWindow::newFolder() {
     bool ok = false;
     const QString name = QInputDialog::getText(
         this, tr("新建文件夹"), tr("名称:"), QLineEdit::Normal,
-        QStringLiteral("新建文件夹"), &ok);
+        tr("新建文件夹"), &ok);
     if (!ok || name.isEmpty()) {
         return;
     }
@@ -3228,14 +3228,23 @@ void MainWindow::openSettingsDialog() {
     const TerminalSettings current = loadTerminalSettings(profileStore_.get());
     const TransferMode currentMode = loadTransferMode(profileStore_.get());
     const ThemeSettings currentTheme = loadThemeSettings(profileStore_.get());
+    const UiLanguage prevLang = currentTheme.language;
     SettingsDialog dialog(current, currentMode, currentTheme, controller_->connectedParams(), this);
+    bool appliedLangChanged = false;
     connect(&dialog, &SettingsDialog::applyRequested, this,
-            [this](const TerminalSettings& term, TransferMode mode, const ThemeSettings& theme) {
+            [this, prevLang, &appliedLangChanged](
+                const TerminalSettings& term, TransferMode mode, const ThemeSettings& theme) {
                 QString err;
                 if (saveTerminalSettings(profileStore_.get(), term, err) &&
                     saveTransferMode(profileStore_.get(), mode, err) &&
                     saveThemeSettings(profileStore_.get(), theme, err)) {
                     applyGlobalTheme(theme);
+                    if (theme.language != prevLang) {
+                        appliedLangChanged = true;
+                        if (auto* app = qobject_cast<QApplication*>(QApplication::instance())) {
+                            applyAppLanguage(*app, theme.language);
+                        }
+                    }
                     statusBar()->showMessage(tr("设置已应用"), 3000);
                 } else {
                     QMessageBox::warning(this, tr("保存设置失败"), err);
@@ -3244,6 +3253,11 @@ void MainWindow::openSettingsDialog() {
     if (dialog.exec() != QDialog::Accepted) {
         // 若用户点过「应用」后点取消，保持已保存状态
         applyGlobalTheme(loadThemeSettings(profileStore_.get()));
+        if (appliedLangChanged) {
+            if (auto* app = qobject_cast<QApplication*>(QApplication::instance())) {
+                applyAppLanguage(*app, loadUiLanguage(profileStore_.get()));
+            }
+        }
         return;
     }
     QString err;
@@ -3266,6 +3280,28 @@ void MainWindow::openSettingsDialog() {
                  transferModeDisplayName(dialog.transferMode()),
                  themePresetDisplayName(dialog.themeSettings().preset)),
         4000);
+
+    if (dialog.themeSettings().language != prevLang) {
+        const auto ans = QMessageBox::question(
+            this, tr("语言已更改 / Language Changed"),
+            tr("界面语言已保存为 %1。\n是否立即重启软件以完整应用新语言？\n\n"
+               "Language saved as %1. Restart now to apply across the entire UI?")
+                .arg(uiLanguageDisplayName(dialog.themeSettings().language)),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+        if (ans == QMessageBox::Yes) {
+            if (previewPanel_ != nullptr && !previewPanel_->confirmDiscardAllIfDirty(this)) {
+                return;
+            }
+            saveWorkspaceFolders();
+            if (tunnelManager_ != nullptr) {
+                tunnelManager_->stopAll();
+            }
+            QProcess::startDetached(QCoreApplication::applicationFilePath(),
+                                    QCoreApplication::arguments().mid(1),
+                                    QCoreApplication::applicationDirPath());
+            QApplication::quit();
+        }
+    }
 }
 
 void MainWindow::openTunnelDialog() {

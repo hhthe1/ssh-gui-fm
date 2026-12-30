@@ -51,10 +51,10 @@ public:
                         int role = Qt::DisplayRole) const override {
         if (orientation == Qt::Horizontal && role == Qt::DisplayRole) {
             switch (section) {
-            case 0: return QStringLiteral("名称");
-            case 1: return QStringLiteral("大小");
-            case 2: return QStringLiteral("类型");
-            case 3: return QStringLiteral("修改时间");
+            case 0: return QCoreApplication::translate("sshfm::ui::LocalFilePanel", "名称");
+            case 1: return QCoreApplication::translate("sshfm::ui::LocalFilePanel", "大小");
+            case 2: return QCoreApplication::translate("sshfm::ui::LocalFilePanel", "类型");
+            case 3: return QCoreApplication::translate("sshfm::ui::LocalFilePanel", "修改时间");
             default: break;
             }
         }
@@ -80,23 +80,24 @@ public:
             if (role == Qt::ToolTipRole) {
                 const QFileInfo fi = fileInfo(index);
                 QStringList lines;
-                lines << (QStringLiteral("名称：") + fi.fileName());
+                lines << (QCoreApplication::translate("sshfm::ui::LocalFilePanel", "名称：") + fi.fileName());
                 if (fi.isDir()) {
-                    lines << QStringLiteral("类型：文件夹");
+                    lines << QCoreApplication::translate("sshfm::ui::LocalFilePanel", "类型：文件夹");
                 } else {
                     const std::uint64_t sz =
                         static_cast<std::uint64_t>(std::max<qint64>(0, fi.size()));
-                    lines << QStringLiteral("大小：%1（%2 字节）")
+                    lines << QCoreApplication::translate("sshfm::ui::LocalFilePanel", "大小：%1（%2 字节）")
                                  .arg(RemoteFsModel::formatSize(sz))
                                  .arg(sz);
                     const QString ext = fi.suffix().toUpper();
-                    lines << (QStringLiteral("类型：") +
-                              (ext.isEmpty() ? QStringLiteral("文件")
-                                             : (ext + QStringLiteral(" 文件"))));
+                    lines << (QCoreApplication::translate("sshfm::ui::LocalFilePanel", "类型：") +
+                              (ext.isEmpty()
+                                   ? QCoreApplication::translate("sshfm::ui::LocalFilePanel", "文件")
+                                   : (ext + QCoreApplication::translate("sshfm::ui::LocalFilePanel", " 文件"))));
                 }
                 const QDateTime dt = fi.lastModified();
                 if (dt.isValid()) {
-                    lines << (QStringLiteral("修改时间：") +
+                    lines << (QCoreApplication::translate("sshfm::ui::LocalFilePanel", "修改时间：") +
                               dt.toString(QStringLiteral("yyyy-MM-dd hh:mm")));
                 }
                 return lines.join(QLatin1Char('\n'));
@@ -111,13 +112,13 @@ public:
                     return RemoteFsModel::formatSize(static_cast<std::uint64_t>(std::max<qint64>(0, fi.size())));
                 case 2: {
                     if (fi.isDir()) {
-                        return QStringLiteral("文件夹");
+                        return QCoreApplication::translate("sshfm::ui::LocalFilePanel", "文件夹");
                     }
                     const QString ext = fi.suffix().toUpper();
                     if (ext.isEmpty()) {
-                        return QStringLiteral("文件");
+                        return QCoreApplication::translate("sshfm::ui::LocalFilePanel", "文件");
                     }
-                    return ext + QStringLiteral(" 文件");
+                    return ext + QCoreApplication::translate("sshfm::ui::LocalFilePanel", " 文件");
                 }
                 case 3: {
                     const QDateTime dt = fi.lastModified();

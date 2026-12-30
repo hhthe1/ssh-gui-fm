@@ -118,7 +118,7 @@ QVariant RemoteFsModel::dataForParentNav(int column, int role) const {
         }
         return QVariant();
     case Qt::ToolTipRole:
-        return QStringLiteral("返回上一级目录");
+        return tr("返回上一级目录");
     default:
         return QVariant();
     }
@@ -193,29 +193,26 @@ QVariant RemoteFsModel::dataForRow(std::size_t row, int column, int role) const 
         return QVariant();
     case Qt::ToolTipRole: {
         QStringList lines;
-        lines << (QStringLiteral("名称：") + QString::fromStdString(e.displayName));
+        lines << (tr("名称：") + QString::fromStdString(e.displayName));
         if (e.isSymlink()) {
-            QString kind = e.linkDangling ? QStringLiteral("软链接（悬空）")
-                                          : QStringLiteral("软链接");
+            QString kind = e.linkDangling ? tr("软链接（悬空）") : tr("软链接");
             if (e.linkTargetRead) {
                 kind += QStringLiteral(" → ") + QString::fromStdString(e.linkTarget);
             }
-            lines << (QStringLiteral("类型：") + kind);
+            lines << (tr("类型：") + kind);
         } else if (e.isDirectory()) {
-            lines << QStringLiteral("类型：目录");
+            lines << tr("类型：目录");
         } else {
-            lines << (QStringLiteral("大小：%1（%2 字节）")
-                          .arg(formatSize(e.size))
-                          .arg(e.size));
+            lines << tr("大小：%1（%2 字节）").arg(formatSize(e.size)).arg(e.size);
         }
         if (e.mtimeSec > 0) {
-            lines << (QStringLiteral("修改时间：") +
+            lines << (tr("修改时间：") +
                       QDateTime::fromSecsSinceEpoch(static_cast<qint64>(e.mtimeSec))
                           .toString(QStringLiteral("yyyy-MM-dd hh:mm")));
         }
         const QString permText = formatPermissions(e.isDirectory(), e.isSymlink(), e.permissions);
         const QString oct = QString::number(e.permissionBits(), 8).rightJustified(3, QLatin1Char('0'));
-        lines << QStringLiteral("权限：%1 (%2)").arg(permText, oct);
+        lines << tr("权限：%1 (%2)").arg(permText, oct);
         QString owner;
         if (!e.ownerName.empty() || !e.groupName.empty()) {
             owner = QString::fromStdString(e.ownerName) + QLatin1Char(':') +
@@ -223,7 +220,7 @@ QVariant RemoteFsModel::dataForRow(std::size_t row, int column, int role) const 
         } else {
             owner = QStringLiteral("%1:%2").arg(e.uid).arg(e.gid);
         }
-        lines << (QStringLiteral("属主/属组：") + owner);
+        lines << (tr("属主/属组：") + owner);
         return lines.join(QLatin1Char('\n'));
     }
     default:
@@ -236,11 +233,11 @@ QVariant RemoteFsModel::headerData(int section, Qt::Orientation orientation, int
         return QVariant();
     }
     switch (section) {
-    case ColName:         return QStringLiteral("名称");
-    case ColSize:         return QStringLiteral("大小");
-    case ColMtime:        return QStringLiteral("修改时间");
-    case ColPermissions:  return QStringLiteral("权限");
-    case ColOwnerGroup:   return QStringLiteral("属主/属组");
+    case ColName:         return tr("名称");
+    case ColSize:         return tr("大小");
+    case ColMtime:        return tr("修改时间");
+    case ColPermissions:  return tr("权限");
+    case ColOwnerGroup:   return tr("属主/属组");
     default:              return QVariant();
     }
 }

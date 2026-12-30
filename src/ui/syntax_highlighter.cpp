@@ -1,5 +1,7 @@
 #include "ui/syntax_highlighter.hpp"
 
+#include <QCoreApplication>
+
 #include <QFileInfo>
 #include <QRegularExpression>
 
@@ -220,7 +222,7 @@ CodeLanguage detectCodeLanguage(const QString& fileName, const QString& firstLin
 
 QString codeLanguageDisplayName(CodeLanguage lang) {
     switch (lang) {
-    case CodeLanguage::PlainText:  return QStringLiteral("纯文本");
+    case CodeLanguage::PlainText:  return QCoreApplication::translate("sshfm::ui", "纯文本");
     case CodeLanguage::Cpp:        return QStringLiteral("C / C++");
     case CodeLanguage::Java:       return QStringLiteral("Java");
     case CodeLanguage::Python:     return QStringLiteral("Python");
@@ -245,7 +247,7 @@ QString codeLanguageDisplayName(CodeLanguage lang) {
     case CodeLanguage::Sql:        return QStringLiteral("SQL");
     case CodeLanguage::Markdown:   return QStringLiteral("Markdown");
     }
-    return QStringLiteral("纯文本");
+    return QCoreApplication::translate("sshfm::ui", "纯文本");
 }
 
 SyntaxHighlighter::SyntaxHighlighter(QTextDocument* parent) : QSyntaxHighlighter(parent) {

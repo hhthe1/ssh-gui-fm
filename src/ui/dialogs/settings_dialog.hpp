@@ -62,6 +62,7 @@ private:
 
     // 主题页
     QComboBox* themePresetCombo_ = nullptr;
+    QComboBox* languageCombo_ = nullptr;
     QPushButton* btnAccentColor_ = nullptr;
     QPushButton* btnWindowBgColor_ = nullptr;
     QPushButton* btnSurfaceBgColor_ = nullptr;
