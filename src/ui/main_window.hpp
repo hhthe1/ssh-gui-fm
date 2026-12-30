@@ -176,6 +176,8 @@ private:
     void openRemoteTerminal();
     void openSettingsDialog();
     void openTunnelDialog();
+    void exportConfigBackup();
+    void importConfigBackup();
     void applyGlobalTheme(const ThemeSettings& theme);
 
     // ---- T1.6 传输（上传/下载 + 传输队列面板 + 拖拽）----
@@ -294,6 +296,8 @@ private:
     QAction* actSaveEditor_ = nullptr;
     QAction* actOpenTerminal_ = nullptr;
     QAction* actTunnels_ = nullptr;
+    QAction* actExportBackup_ = nullptr;
+    QAction* actImportBackup_ = nullptr;
     QAction* actCheckUpdate_ = nullptr;
     QAction* actSettings_ = nullptr;
     QAction* actRefresh_ = nullptr;

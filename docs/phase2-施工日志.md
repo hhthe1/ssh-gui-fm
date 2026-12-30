@@ -453,3 +453,24 @@
   - 二进制确认包含 UTF-16BE `i18n` 与 `sshfm_en_US` 资源条目；
   - 实测以 `ui_language='en_US'` 启动桌面发布版：`[i18n] language=en_US loaded=true`，冒烟测试 `exit 0`（随后恢复用户原 `zh_CN` 设置）；
   - 已同步 `dist\` 与 `<RELEASE_DIR>\`（`ssh-gui-fm.exe` `1,665,024 B`，SHA-256 `A258E5FAF1E2D6F89DE84AFDDAF62CADAD079811FF2C0D9E213B2C7B9AC5CDCE`）并重打 [ssh-gui-fm-v0.2.0-win64-setup.exe](file:///<REPO_ROOT>/dist-installer/ssh-gui-fm-v0.2.0-win64-setup.exe)（`21,015,758 B`，SHA-256 `A89E067D305BE7174F7130527DCFCAEF5CD918668ED227C9D7141F7A925ACAEC`）。
+
+## 16. 配置导出与导入（含可选加密及系统 `~/.ssh/config` 与公私钥打包）（2026-12-30）
+
+### 16.1 交付清单
+
+- **核心存储扩展**（[profile_store.hpp](file:///<REPO_ROOT>/src/core/profile/profile_store.hpp) / [profile_store.cpp](file:///<REPO_ROOT>/src/core/profile/profile_store.cpp)）：新增 `loadAllSettings()` 导出全部 `app_settings` 键值（保持 `core/` 零 Qt 依赖）。
+- **备份与加解密引擎**（[config_backup.hpp](file:///<REPO_ROOT>/src/ui/config_backup.hpp) / [config_backup.cpp](file:///<REPO_ROOT>/src/ui/config_backup.cpp)，链接系统 `bcrypt`）：
+  - 备份格式：UTF-8 JSON `.sshfm-backup`（支持明文模式与 **PBKDF2-HMAC-SHA256 (100,000 次) + AES-256-GCM** 认证加密模式，零额外第三方依赖）；
+  - 可选内容：站点配置、常用书签、SSH 隧道、应用设置与主题、Windows 凭据管理器密码/跳板秘密（默认不勾选）、系统 `~/.ssh/config`、系统 `~/.ssh/` 公私钥文件（自动扫描密钥对与 `IdentityFile`，排除 `known_hosts`/`authorized_keys`/`config` 等，默认不勾选）；
+  - 安全防护：导入/导出校验密钥文件名严防路径穿越；导入 `~/.ssh/*` 冲突时默认跳过，勾选覆盖时默认先自动备份为 `.bak-<yyyyMMdd-HHmmss>`。
+- **界面与接线**（[backup_dialog.hpp](file:///<REPO_ROOT>/src/ui/dialogs/backup_dialog.hpp) / [backup_dialog.cpp](file:///<REPO_ROOT>/src/ui/dialogs/backup_dialog.cpp) / [main_window.hpp](file:///<REPO_ROOT>/src/ui/main_window.hpp) / [main_window.cpp](file:///<REPO_ROOT>/src/ui/main_window.cpp)）：
+  - 「文件」菜单新增「导出配置...」与「导入配置...」；
+  - 导出包含敏感凭据/私钥且未设密码时显式警告并二次确认；
+  - 导入后自动刷新侧边栏、即时应用主题，若语言变更则提示一键重启。
+- **英文翻译同步**：[sshfm_en_US.ts](file:///<REPO_ROOT>/src/ui/i18n/sshfm_en_US.ts) / [sshfm_en_US.qm](file:///<REPO_ROOT>/src/ui/i18n/sshfm_en_US.qm) 同步新增全部备份文案（总计 **599 / 599** 条完成）。
+
+### 16.2 构建、同步与验证
+
+- **构建**：`tools\build.ps1 -NoSmoke` → **`BUILD OK`**（**0 `/W4` 与链接告警**）。
+- **同步与冒烟**：已同步至 `dist\` 与 `<RELEASE_DIR>\`（`ssh-gui-fm.exe` `1,754,112 B`，SHA-256 `2BDD529AA875E1BF0E61585EEB73053DC33ADFF2B4D9221BF861773DF050D09B`）；冒烟测试 `SSH_GUI_FM_SMOKE=1` → **`exit 0`**。
+- **发布**：已升版至 `v0.4.0` 并打包便携版 `.zip` 与 Inno Setup 安装包 `.exe`。

@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QDate>
 #include <QDir>
 #include <QDrag>
 #include <QDragEnterEvent>
@@ -68,6 +69,8 @@
 #include "core/sftp/transfer.hpp"
 #include "core/ssh/ssh_config.hpp"
 #include "ui/auto_updater.hpp"
+#include "ui/config_backup.hpp"
+#include "ui/dialogs/backup_dialog.hpp"
 #include "ui/dialogs/chmod_dialog.hpp"
 #include "ui/dialogs/connect_dialog.hpp"
 #include "ui/dialogs/settings_dialog.hpp"
@@ -500,6 +503,14 @@ void MainWindow::setupActions() {
     actTunnels_->setToolTip(tr("管理本地/远程端口转发隧道（启动时自动创建）"));
     connect(actTunnels_, &QAction::triggered, this, &MainWindow::openTunnelDialog);
 
+    actExportBackup_ = new QAction(appIcon(QStringLiteral("upload")), tr("导出配置..."), this);
+    actExportBackup_->setToolTip(tr("导出站点、隧道、主题设置，可选打包 ~/.ssh/config 与公私钥"));
+    connect(actExportBackup_, &QAction::triggered, this, &MainWindow::exportConfigBackup);
+
+    actImportBackup_ = new QAction(appIcon(QStringLiteral("download")), tr("导入配置..."), this);
+    actImportBackup_->setToolTip(tr("从备份文件导入站点、隧道、主题设置及 ~/.ssh 文件"));
+    connect(actImportBackup_, &QAction::triggered, this, &MainWindow::importConfigBackup);
+
     actCheckUpdate_ = new QAction(appIcon(QStringLiteral("refresh")), tr("检查更新(&U)..."), this);
     actCheckUpdate_->setToolTip(tr("连接 GitHub 检查是否有新版本并自动下载安装"));
     connect(actCheckUpdate_, &QAction::triggered, this, [this] {
@@ -573,6 +584,9 @@ void MainWindow::setupActions() {
     fileMenu->addAction(actDisconnect_);
     fileMenu->addSeparator();
     fileMenu->addAction(actTunnels_);
+    fileMenu->addAction(actExportBackup_);
+    fileMenu->addAction(actImportBackup_);
+    fileMenu->addSeparator();
     fileMenu->addAction(actSaveEditor_);
     fileMenu->addAction(actSettings_);
     fileMenu->addSeparator();
@@ -3307,6 +3321,133 @@ void MainWindow::openSettingsDialog() {
 void MainWindow::openTunnelDialog() {
     TunnelDialog dlg(profileStore_.get(), tunnelManager_, this);
     dlg.exec();
+}
+
+void MainWindow::exportConfigBackup() {
+    ExportBackupDialog dlg(profileStore_.get(), &winCredStore_, this);
+    if (dlg.exec() != QDialog::Accepted) {
+        return;
+    }
+    const QString defaultName =
+        QStringLiteral("ssh-gui-fm-backup-%1.sshfm-backup")
+            .arg(QDate::currentDate().toString(QStringLiteral("yyyyMMdd")));
+    const QString defaultDir = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
+    const QString filePath = QFileDialog::getSaveFileName(
+        this, tr("保存配置备份"),
+        QDir(defaultDir.isEmpty() ? QDir::homePath() : defaultDir).filePath(defaultName),
+        tr("SSH GUI FM 备份 (*.sshfm-backup);;所有文件 (*)"));
+    if (filePath.isEmpty()) {
+        return;
+    }
+
+    const BackupOptions opts = dlg.options();
+    const ConfigBackupData backupData = collectBackupData(profileStore_.get(), &winCredStore_, opts);
+    QString err;
+    if (!writeBackupFile(filePath, backupData, dlg.password(), err)) {
+        QMessageBox::warning(this, tr("导出失败"), err);
+        return;
+    }
+    QMessageBox::information(
+        this, tr("导出完成"),
+        tr("配置已导出至：\n%1\n\n站点：%2 · 书签：%3 · 隧道：%4 · 凭据：%5 · ~/.ssh/config：%6 · 密钥：%7 个")
+            .arg(QDir::toNativeSeparators(filePath))
+            .arg(backupData.profiles.size())
+            .arg(backupData.bookmarks.size())
+            .arg(backupData.tunnels.size())
+            .arg(backupData.credentials.size())
+            .arg(backupData.hasSshConfig ? tr("已包含") : tr("未包含"))
+            .arg(backupData.sshKeys.size()));
+}
+
+void MainWindow::importConfigBackup() {
+    const QString defaultDir = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
+    const QString filePath = QFileDialog::getOpenFileName(
+        this, tr("选择配置备份文件"),
+        defaultDir.isEmpty() ? QDir::homePath() : defaultDir,
+        tr("SSH GUI FM 备份 (*.sshfm-backup);;所有文件 (*)"));
+    if (filePath.isEmpty()) {
+        return;
+    }
+
+    bool encrypted = false;
+    QString err;
+    if (!isBackupFileEncrypted(filePath, encrypted, err)) {
+        QMessageBox::warning(this, tr("导入失败"), err);
+        return;
+    }
+
+    QString password;
+    if (encrypted) {
+        bool ok = false;
+        password = QInputDialog::getText(this, tr("输入解密密码"),
+                                         tr("该备份已加密，请输入解密密码："),
+                                         QLineEdit::Password, QString(), &ok);
+        if (!ok) {
+            return;
+        }
+    }
+
+    ConfigBackupData backupData;
+    if (!readBackupFile(filePath, password, backupData, err)) {
+        QMessageBox::warning(this, tr("导入失败"), err);
+        return;
+    }
+
+    ImportBackupDialog dlg(backupData, this);
+    if (dlg.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    ImportSummary summary;
+    if (!applyBackupData(profileStore_.get(), &winCredStore_, backupData, dlg.options(), summary, err)) {
+        QMessageBox::warning(this, tr("导入失败"), err);
+        return;
+    }
+
+    if (siteSidebar_ != nullptr) {
+        siteSidebar_->reload();
+    }
+    if (summary.themeChanged) {
+        applyGlobalTheme(loadThemeSettings(profileStore_.get()));
+    }
+
+    QString msg = tr("配置导入完成：\n站点：%1 · 书签：%2 · 隧道：%3 · 设置：%4 · 凭据：%5")
+                      .arg(summary.profilesImported)
+                      .arg(summary.bookmarksImported)
+                      .arg(summary.tunnelsImported)
+                      .arg(summary.settingsImported)
+                      .arg(summary.credentialsImported);
+    if (summary.sshConfigWritten) {
+        msg += tr("\n~/.ssh/config：已写入");
+    } else if (summary.sshConfigSkipped) {
+        msg += tr("\n~/.ssh/config：已跳过（本地已存在）");
+    }
+    if (summary.sshKeysWritten > 0 || summary.sshKeysSkipped > 0) {
+        msg += tr("\n~/.ssh/ 密钥：已写入 %1 个，跳过 %2 个")
+                   .arg(summary.sshKeysWritten)
+                   .arg(summary.sshKeysSkipped);
+    }
+    QMessageBox::information(this, tr("导入完成"), msg);
+
+    if (summary.languageChanged) {
+        const auto ans = QMessageBox::question(
+            this, tr("语言已更改 / Language Changed"),
+            tr("导入的配置更改了界面语言，是否立即重启软件以完整应用？"),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+        if (ans == QMessageBox::Yes) {
+            if (previewPanel_ != nullptr && !previewPanel_->confirmDiscardAllIfDirty(this)) {
+                return;
+            }
+            saveWorkspaceFolders();
+            if (tunnelManager_ != nullptr) {
+                tunnelManager_->stopAll();
+            }
+            QProcess::startDetached(QCoreApplication::applicationFilePath(),
+                                    QCoreApplication::arguments().mid(1),
+                                    QCoreApplication::applicationDirPath());
+            QApplication::quit();
+        }
+    }
 }
 
 void MainWindow::applyGlobalTheme(const ThemeSettings& theme) {

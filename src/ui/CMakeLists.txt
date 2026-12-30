@@ -17,6 +17,10 @@ add_library(ssh_gui_fm_ui STATIC
     dialogs/settings_dialog.hpp
     dialogs/tunnel_dialog.cpp
     dialogs/tunnel_dialog.hpp
+    dialogs/backup_dialog.cpp
+    dialogs/backup_dialog.hpp
+    config_backup.cpp
+    config_backup.hpp
     models/remote_fs_model.cpp
     models/remote_fs_model.hpp
     models/remote_fs_proxy_model.cpp
@@ -67,6 +71,9 @@ target_link_libraries(ssh_gui_fm_ui PUBLIC
 # 静态库 PRIVATE 依赖会进入最终链接行（消费方 exe 已显式链接 spdlog，测试目标
 # 经 CMake 自动补链）。
 target_link_libraries(ssh_gui_fm_ui PRIVATE spdlog::spdlog)
+if(WIN32)
+    target_link_libraries(ssh_gui_fm_ui PRIVATE bcrypt)
+endif()
 
 # 头文件依赖守卫（§6.8；宏定义见根 CMakeLists.txt）。
 sshfm_add_header_dep_guard(ssh_gui_fm_ui)

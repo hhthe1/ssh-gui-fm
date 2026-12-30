@@ -4,7 +4,7 @@
 
 A lightweight, modern **SSH / SFTP remote file manager and code editor**, built natively with **C++20 + Qt 6 Widgets + libssh**. Runs purely locally—no remote agent required.
 
-- **Current Version**: `v0.3.0`
+- **Current Version**: `v0.4.0`
 - **Platform**: Windows 10 / 11 x64 (`src/core` has zero Qt dependency for future cross-platform portability)
 - **License**: [![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE) — **MIT + No Capture License (`MITNC-1.1`)**, see [LICENSE](LICENSE) (commercial use, modification, and distribution allowed; excludes only AI labs meeting the capture criteria and reserves EU 2019/790 Art. 4(3) TDM rights)
 
@@ -20,6 +20,7 @@ A lightweight, modern **SSH / SFTP remote file manager and code editor**, built 
   - Bidirectional drag-and-drop transfers, async SFTP AIO sliding-window pipeline, transfer queue progress, cancel, and retry
   - **Selectable Transfer Engine**: built-in `libssh SFTP` async pipeline (default) or system `scp.exe` (OpenSSH), switchable under **File → Settings → General**, reusing multi-hop credentials with live download progress
   - **SSH Tunnel Manager** (**File → SSH Tunnels...**): create local (`-L`) and remote (`-R`) port forwards from saved profiles or `~/.ssh/config`, auto-start on launch with failure alerts, full `ProxyJump` process-tree cleanup via Win32 Job Objects, and cross-window mutex protection
+  - **Config Export & Import** (**File → Export Config...** / **Import Config...**): export a `.sshfm-backup` JSON archive with selectable profiles, bookmarks, SSH tunnels, app settings, Windows Credential Manager secrets (unchecked by default), system `~/.ssh/config`, and SSH key files (unchecked by default); supports optional password encryption via Windows CNG (PBKDF2-HMAC-SHA256 100,000 iterations + AES-256-GCM) and safe conflict handling (skip or overwrite with `.bak` backup)
   - **Multi-Instance Stability**: SQLite WAL mode with 5s `busy_timeout`, per-endpoint tunnel mutexes (`Running (other window)`), and per-PID secondary log files
   - **GitHub Auto-Updater** (silent check on launch / **Help → Check for Updates...**): semantic version comparison, progress bar download, SHA-256 verification, and in-place restart upgrade
   - Compact 2-column view (Name 80% / Size 20%) with full metadata tooltips on hover
@@ -70,8 +71,8 @@ powershell -ExecutionPolicy Bypass -File tools\build_installer.ps1
 ## Downloads & Installation
 
 Two packages are published on [GitHub Releases](https://github.com/hhthe1/ssh-gui-fm/releases):
-- **Installer (recommended)**: `ssh-gui-fm-v0.3.0-win64-setup.exe` (Inno Setup; Start Menu / optional desktop shortcut, clean uninstall preserving `%APPDATA%\ssh-gui-fm\`)
-- **Portable**: `ssh-gui-fm-v0.3.0-win64.zip` — extract and run `ssh-gui-fm.exe` (keep `sshfm-askpass.exe` and all DLLs in the same folder)
+- **Installer (recommended)**: `ssh-gui-fm-v0.4.0-win64-setup.exe` (Inno Setup; Start Menu / optional desktop shortcut, clean uninstall preserving `%APPDATA%\ssh-gui-fm\`)
+- **Portable**: `ssh-gui-fm-v0.4.0-win64.zip` — extract and run `ssh-gui-fm.exe` (keep `sshfm-askpass.exe` and all DLLs in the same folder)
 
 ## Security Notes
 

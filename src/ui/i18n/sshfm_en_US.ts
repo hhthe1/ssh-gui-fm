@@ -360,6 +360,103 @@ Save now?</translation>
         </message>
     </context>
     <context>
+        <name>sshfm::ui::ExportBackupDialog</name>
+        <message>
+            <source>导出配置</source>
+            <translation>Export Config</translation>
+        </message>
+        <message>
+            <source>选择要导出的内容</source>
+            <translation>Select items to export</translation>
+        </message>
+        <message>
+            <source>站点配置（%1 项）</source>
+            <translation>Site profiles (%1)</translation>
+        </message>
+        <message>
+            <source>常用远程书签（%1 项）</source>
+            <translation>Remote bookmarks (%1)</translation>
+        </message>
+        <message>
+            <source>SSH 隧道配置（%1 项）</source>
+            <translation>SSH tunnels (%1)</translation>
+        </message>
+        <message>
+            <source>应用设置与主题（终端、传输方式、配色、语言等）</source>
+            <translation>App settings &amp; theme (terminal, transfer mode, colors, language...)</translation>
+        </message>
+        <message>
+            <source>已保存的密码 / 跳板凭据（来自 Windows 凭据管理器）</source>
+            <translation>Saved passwords / jump-host secrets (from Windows Credential Manager)</translation>
+        </message>
+        <message>
+            <source>系统 ~/.ssh/config</source>
+            <translation>System ~/.ssh/config</translation>
+        </message>
+        <message>
+            <source>系统 ~/.ssh/config（未检测到）</source>
+            <translation>System ~/.ssh/config (not found)</translation>
+        </message>
+        <message>
+            <source>系统 ~/.ssh/ 公私钥文件（%1 个）</source>
+            <translation>System ~/.ssh/ key files (%1)</translation>
+        </message>
+        <message>
+            <source>备份加密（推荐）</source>
+            <translation>Backup Encryption (Recommended)</translation>
+        </message>
+        <message>
+            <source>可选；留空则导出未加密 JSON</source>
+            <translation>Optional; leave empty for unencrypted JSON</translation>
+        </message>
+        <message>
+            <source>再次输入备份密码</source>
+            <translation>Confirm backup password</translation>
+        </message>
+        <message>
+            <source>加密密码:</source>
+            <translation>Password:</translation>
+        </message>
+        <message>
+            <source>确认密码:</source>
+            <translation>Confirm:</translation>
+        </message>
+        <message>
+            <source>选择导出位置...</source>
+            <translation>Choose Destination...</translation>
+        </message>
+        <message>
+            <source>取消</source>
+            <translation>Cancel</translation>
+        </message>
+        <message>
+            <source>⚠ 您勾选了密码凭据或 SSH 私钥，强烈建议设置加密密码（AES-256-GCM）。</source>
+            <translation>⚠ Credentials or SSH private keys are selected. Setting an encryption password (AES-256-GCM) is strongly recommended.</translation>
+        </message>
+        <message>
+            <source>将使用 PBKDF2-HMAC-SHA256 + AES-256-GCM 加密导出。</source>
+            <translation>Will be encrypted with PBKDF2-HMAC-SHA256 + AES-256-GCM.</translation>
+        </message>
+        <message>
+            <source>请至少选择一项要导出的内容。</source>
+            <translation>Please select at least one item to export.</translation>
+        </message>
+        <message>
+            <source>两次输入的加密密码不一致。</source>
+            <translation>The two passwords do not match.</translation>
+        </message>
+        <message>
+            <source>未加密导出确认</source>
+            <translation>Confirm Unencrypted Export</translation>
+        </message>
+        <message>
+            <source>备份包含密码凭据或 SSH 私钥，且未设置加密密码。
+备份文件将以明文保存，确定继续？</source>
+            <translation>This backup includes passwords or SSH private keys without encryption.
+The file will be saved in plaintext. Continue anyway?</translation>
+        </message>
+    </context>
+    <context>
         <name>sshfm::ui::HostKeyDialog</name>
         <message>
             <source>未知主机密钥 — TOFU 确认</source>
@@ -420,6 +517,73 @@ If you verified the key change, update known_hosts manually and retry.</translat
         <message>
             <source>阻断并断开</source>
             <translation>Block &amp; Disconnect</translation>
+        </message>
+    </context>
+    <context>
+        <name>sshfm::ui::ImportBackupDialog</name>
+        <message>
+            <source>导入配置</source>
+            <translation>Import Config</translation>
+        </message>
+        <message>
+            <source>备份时间：%1  ·  来源版本：%2</source>
+            <translation>Created: %1  ·  App version: %2</translation>
+        </message>
+        <message>
+            <source>未知</source>
+            <translation>Unknown</translation>
+        </message>
+        <message>
+            <source>选择要导入的内容</source>
+            <translation>Select items to import</translation>
+        </message>
+        <message>
+            <source>站点配置（%1 项）</source>
+            <translation>Site profiles (%1)</translation>
+        </message>
+        <message>
+            <source>常用远程书签（%1 项）</source>
+            <translation>Remote bookmarks (%1)</translation>
+        </message>
+        <message>
+            <source>SSH 隧道配置（%1 项）</source>
+            <translation>SSH tunnels (%1)</translation>
+        </message>
+        <message>
+            <source>应用设置与主题（%1 项）</source>
+            <translation>App settings &amp; theme (%1)</translation>
+        </message>
+        <message>
+            <source>密码 / 跳板凭据（%1 项）</source>
+            <translation>Passwords / jump-host secrets (%1)</translation>
+        </message>
+        <message>
+            <source>系统 ~/.ssh/config（%1 字节）</source>
+            <translation>System ~/.ssh/config (%1 bytes)</translation>
+        </message>
+        <message>
+            <source>系统 ~/.ssh/ 公私钥文件（%1 个）</source>
+            <translation>System ~/.ssh/ key files (%1)</translation>
+        </message>
+        <message>
+            <source>~/.ssh/ 文件冲突处理</source>
+            <translation>~/.ssh/ File Conflicts</translation>
+        </message>
+        <message>
+            <source>覆盖已存在的 ~/.ssh/config 与密钥文件</source>
+            <translation>Overwrite existing ~/.ssh/config and key files</translation>
+        </message>
+        <message>
+            <source>覆盖前自动备份原文件（.bak-时间戳）</source>
+            <translation>Back up existing files before overwriting (.bak-timestamp)</translation>
+        </message>
+        <message>
+            <source>开始导入</source>
+            <translation>Import</translation>
+        </message>
+        <message>
+            <source>取消</source>
+            <translation>Cancel</translation>
         </message>
     </context>
     <context>
@@ -626,6 +790,22 @@ If you verified the key change, update known_hosts manually and retry.</translat
         <message>
             <source>管理本地/远程端口转发隧道（启动时自动创建）</source>
             <translation>Manage local/remote port-forwarding tunnels (auto-start on launch)</translation>
+        </message>
+        <message>
+            <source>导出配置...</source>
+            <translation>Export Config...</translation>
+        </message>
+        <message>
+            <source>导出站点、隧道、主题设置，可选打包 ~/.ssh/config 与公私钥</source>
+            <translation>Export sites, tunnels, themes, and optional ~/.ssh/config &amp; key files</translation>
+        </message>
+        <message>
+            <source>导入配置...</source>
+            <translation>Import Config...</translation>
+        </message>
+        <message>
+            <source>从备份文件导入站点、隧道、主题设置及 ~/.ssh 文件</source>
+            <translation>Import sites, tunnels, themes, and ~/.ssh files from a backup</translation>
         </message>
         <message>
             <source>检查更新(&amp;U)...</source>
@@ -1230,6 +1410,88 @@ Tip: Ensure unzip or tar is installed on the remote server.</translation>
 Language saved as %1. Restart now to apply across the entire UI?</source>
             <translation>Language saved as %1.
 Restart now to apply across the entire UI?</translation>
+        </message>
+        <message>
+            <source>保存配置备份</source>
+            <translation>Save Config Backup</translation>
+        </message>
+        <message>
+            <source>SSH GUI FM 备份 (*.sshfm-backup);;所有文件 (*)</source>
+            <translation>SSH GUI FM Backup (*.sshfm-backup);;All Files (*)</translation>
+        </message>
+        <message>
+            <source>导出失败</source>
+            <translation>Export Failed</translation>
+        </message>
+        <message>
+            <source>导出完成</source>
+            <translation>Export Complete</translation>
+        </message>
+        <message>
+            <source>配置已导出至：
+%1
+
+站点：%2 · 书签：%3 · 隧道：%4 · 凭据：%5 · ~/.ssh/config：%6 · 密钥：%7 个</source>
+            <translation>Configuration exported to:
+%1
+
+Profiles: %2 · Bookmarks: %3 · Tunnels: %4 · Secrets: %5 · ~/.ssh/config: %6 · Keys: %7</translation>
+        </message>
+        <message>
+            <source>已包含</source>
+            <translation>included</translation>
+        </message>
+        <message>
+            <source>未包含</source>
+            <translation>not included</translation>
+        </message>
+        <message>
+            <source>选择配置备份文件</source>
+            <translation>Select Config Backup File</translation>
+        </message>
+        <message>
+            <source>导入失败</source>
+            <translation>Import Failed</translation>
+        </message>
+        <message>
+            <source>输入解密密码</source>
+            <translation>Enter Backup Password</translation>
+        </message>
+        <message>
+            <source>该备份已加密，请输入解密密码：</source>
+            <translation>This backup is encrypted. Enter password to decrypt:</translation>
+        </message>
+        <message>
+            <source>配置导入完成：
+站点：%1 · 书签：%2 · 隧道：%3 · 设置：%4 · 凭据：%5</source>
+            <translation>Configuration imported:
+Profiles: %1 · Bookmarks: %2 · Tunnels: %3 · Settings: %4 · Secrets: %5</translation>
+        </message>
+        <message>
+            <source>
+~/.ssh/config：已写入</source>
+            <translation>
+~/.ssh/config: written</translation>
+        </message>
+        <message>
+            <source>
+~/.ssh/config：已跳过（本地已存在）</source>
+            <translation>
+~/.ssh/config: skipped (already exists)</translation>
+        </message>
+        <message>
+            <source>
+~/.ssh/ 密钥：已写入 %1 个，跳过 %2 个</source>
+            <translation>
+~/.ssh/ keys: %1 written, %2 skipped</translation>
+        </message>
+        <message>
+            <source>导入完成</source>
+            <translation>Import Complete</translation>
+        </message>
+        <message>
+            <source>导入的配置更改了界面语言，是否立即重启软件以完整应用？</source>
+            <translation>The imported config changed the UI language. Restart now to apply?</translation>
         </message>
         <message>
             <source>%1失败：%2</source>
@@ -2116,6 +2378,73 @@ SSH: %2</translation>
         <message>
             <source>自定义</source>
             <translation>Custom</translation>
+        </message>
+    </context>
+    <context>
+        <name>sshfm::ui::ConfigBackup</name>
+        <message>
+            <source>备份现有文件失败：%1</source>
+            <translation>Failed to back up existing file: %1</translation>
+        </message>
+        <message>
+            <source>无法初始化 SHA256 算法（0x%1）</source>
+            <translation>Failed to initialize SHA256 algorithm (0x%1)</translation>
+        </message>
+        <message>
+            <source>派生加密密钥失败（0x%1）</source>
+            <translation>Failed to derive encryption key (0x%1)</translation>
+        </message>
+        <message>
+            <source>生成随机盐/Nonce 失败</source>
+            <translation>Failed to generate random salt/nonce</translation>
+        </message>
+        <message>
+            <source>无法初始化 AES 算法</source>
+            <translation>Failed to initialize AES algorithm</translation>
+        </message>
+        <message>
+            <source>创建 AES 密钥失败</source>
+            <translation>Failed to create AES key</translation>
+        </message>
+        <message>
+            <source>加密失败（0x%1）</source>
+            <translation>Encryption failed (0x%1)</translation>
+        </message>
+        <message>
+            <source>解密失败：备份密码错误或文件已损坏。</source>
+            <translation>Decryption failed: wrong password or corrupted file.</translation>
+        </message>
+        <message>
+            <source>无法读取备份文件：%1</source>
+            <translation>Failed to read backup file: %1</translation>
+        </message>
+        <message>
+            <source>备份文件格式无效：%1</source>
+            <translation>Invalid backup file format: %1</translation>
+        </message>
+        <message>
+            <source>不是有效的 ssh-gui-fm 配置备份文件。</source>
+            <translation>Not a valid ssh-gui-fm config backup file.</translation>
+        </message>
+        <message>
+            <source>当前平台暂不支持加密备份。</source>
+            <translation>Encrypted backups are not supported on this platform.</translation>
+        </message>
+        <message>
+            <source>请输入备份解密密码。</source>
+            <translation>Please enter the backup decryption password.</translation>
+        </message>
+        <message>
+            <source>加密备份元数据已损坏。</source>
+            <translation>Encrypted backup metadata is corrupted.</translation>
+        </message>
+        <message>
+            <source>备份载荷解析失败。</source>
+            <translation>Failed to parse backup payload.</translation>
+        </message>
+        <message>
+            <source>当前平台暂不支持解密备份。</source>
+            <translation>Encrypted backups are not supported on this platform.</translation>
         </message>
     </context>
     <context>

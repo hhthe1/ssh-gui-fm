@@ -339,6 +339,28 @@ std::string ProfileStore::getSetting(const std::string& key, std::string& errorT
     }
 }
 
+bool ProfileStore::loadAllSettings(std::vector<std::pair<std::string, std::string>>& out,
+                                   std::string& errorText) const {
+    try {
+        SQLite::Database db = openDb(dbPath_, SQLite::OPEN_READONLY);
+        SQLite::Statement tbl(
+            db,
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_settings'");
+        out.clear();
+        if (!tbl.executeStep()) {
+            return true;
+        }
+        SQLite::Statement st(db, "SELECT key, value FROM app_settings ORDER BY key");
+        while (st.executeStep()) {
+            out.emplace_back(st.getColumn(0).getString(), st.getColumn(1).getString());
+        }
+        return true;
+    } catch (const SQLite::Exception& e) {
+        errorText = sqliteErrorText(e);
+        return false;
+    }
+}
+
 StoreResult ProfileStore::setAutoConnectProfile(const std::string& name, std::string& errorText) {
     return setSetting("auto_connect_profile", name, errorText);
 }

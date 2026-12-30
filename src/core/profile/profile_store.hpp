@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace sshfm::core::profile {
@@ -98,6 +99,9 @@ public:
     StoreResult setSetting(const std::string& key, const std::string& value,
                            std::string& errorText);
     std::string getSetting(const std::string& key, std::string& errorText) const;
+    /// 查询全部应用配置键值（存于 app_settings 表，按 key 升序）。
+    bool loadAllSettings(std::vector<std::pair<std::string, std::string>>& out,
+                         std::string& errorText) const;
 
     // ---- Phase 2 T2.1：常用远程书签路径 ----
     /// 添加或更新书签（按 (profile_name, remote_path) 唯一）。成功回填 b.id。

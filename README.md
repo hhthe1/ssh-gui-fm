@@ -4,7 +4,7 @@
 
 轻量、现代的 **SSH / SFTP 远程文件管理器与代码编辑器**——基于 **C++20 + Qt 6 Widgets + libssh** 原生构建。纯本地运行，无需在远程服务器安装任何 agent。
 
-- **当前版本**：`v0.3.0`
+- **当前版本**：`v0.4.0`
 - **当前平台**：Windows 10 / 11 x64（核心层 `src/core` 零 Qt 依赖，保留跨平台演进架构）
 - **许可证**：[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE) — **MIT + No Capture License (`MITNC-1.1`)**，见 [LICENSE](LICENSE)（允许商用、修改与分发；仅排除符合条款所列行为的 AI 实验室，并保留 EU 2019/790 Art. 4(3) TDM 权利）
 
@@ -20,6 +20,7 @@
   - 双栏双向拖拽传输、异步 AIO 滑窗并发管道、传输队列进度与失败重试
   - **可选传输引擎**：内置 `libssh SFTP` 异步滑窗（默认）与系统 `scp.exe`（OpenSSH），可在「文件 → 设置 → 常规」中随时切换，自动复用多跳凭据与实时进度
   - **SSH 隧道管理**（「文件 → SSH 隧道...」）：基于已保存配置或 `~/.ssh/config` 创建本地（`-L`）/ 远程（`-R`）端口转发，启动自动创建、失败弹窗提示，支持 Win32 Job Object 整树回收与多开互斥保护
+  - **配置导出与导入**（「文件 → 导出配置...」/「导入配置...」）：导出 `.sshfm-backup` JSON 备份包，可选打包站点配置、书签、SSH 隧道、应用设置、Windows 凭据（默认不勾选）、系统 `~/.ssh/config` 与公私钥文件（默认不勾选）；支持基于 Windows 原生 CNG（PBKDF2-HMAC-SHA256 100,000 次 + AES-256-GCM）的可选密码加密与导入冲突跳过/自动 `.bak` 备份
   - **多开并发稳定**：SQLite WAL + 5s `busy_timeout`、隧道跨窗口互斥锁、副实例独立日志文件
   - **GitHub 自动更新**（启动静默检查 /「帮助 → 检查更新...」）：语义化版本对比、带进度下载、可选 SHA-256 校验与自动重启覆盖安装
   - 精简双列视图（名称 80% / 大小 20%），完整元信息悬停显示
@@ -67,8 +68,8 @@ C:\Qt\6.11.3\msvc2022_64\bin\windeployqt.exe --release dist\ssh-gui-fm.exe
 ## 运行与发布包
 
 在 GitHub Release 提供两种安装包：
-- **安装版（推荐）**：`ssh-gui-fm-v0.3.0-win64-setup.exe`（Inno Setup，支持开始菜单/桌面快捷方式、干净卸载并保留 `%APPDATA%\ssh-gui-fm\` 配置）
-- **便携版**：`ssh-gui-fm-v0.3.0-win64.zip` 解压后直接双击 `ssh-gui-fm.exe` 即可运行（请保持 `sshfm-askpass.exe` 与 DLL 文件在同一目录）
+- **安装版（推荐）**：`ssh-gui-fm-v0.4.0-win64-setup.exe`（Inno Setup，支持开始菜单/桌面快捷方式、干净卸载并保留 `%APPDATA%\ssh-gui-fm\` 配置）
+- **便携版**：`ssh-gui-fm-v0.4.0-win64.zip` 解压后直接双击 `ssh-gui-fm.exe` 即可运行（请保持 `sshfm-askpass.exe` 与 DLL 文件在同一目录）
 
 ## 安全说明
 
