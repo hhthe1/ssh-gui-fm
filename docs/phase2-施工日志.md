@@ -310,3 +310,110 @@
   - [terminal_launcher.cpp](file:///<REPO_ROOT>/src/ui/terminal_launcher.cpp)：新增 `quotePowerShellLiteral()`，对 `$env:SSH_ASKPASS=...` 强制单引号包裹（`'` 转义为 `''`）。
   - 同步彻底移除 [terminal_launcher.cpp](file:///<REPO_ROOT>/src/ui/terminal_launcher.cpp) 与 [src/askpass/main.cpp](file:///<REPO_ROOT>/src/askpass/main.cpp) 中的全部临时诊断日志代码，并清理 `%APPDATA%\ssh-gui-fm\askpass-diag.log` 与 `launch-diag.log`。
 - **构建与同步**：`tools/build.ps1 -NoSmoke` → `BUILD OK`（零 `/W4` 与链接告警）；已同步至 `dist\` 与 `<RELEASE_DIR>\`（`ssh-gui-fm.exe` SHA-256 `909670E4F2D7EF4C785BBD922440B6D0D4C5E298528A7240AE08652DABABB311`；`sshfm-askpass.exe` SHA-256 `9D93356E3E9215780AD03996DF6D26BD80E1235B3896698FB77DCB9950BC98E2`）；桌面发布版冒烟测试 `SSH_GUI_FM_SMOKE=1` → **`exit 0`**。
+
+
+## 13. 可选系统 `scp.exe` 传输模式 + VS Code 风格多标签页编辑器（2026-12-30）
+
+> 备份基线：已在发布前创建本地备份分支 `backup/v0.1.0-pre-scp-tabs`（指向 `v0.1.0` 提交 `f3c065a`）。本批改动保留在本地工作区，待用户实机核实后再提交/发布。
+
+### 13.1 可选 `scp.exe` 传输模式（默认仍保留 `libssh SFTP` AIO 滑窗）
+
+- **新增模块**（[scp_transfer.hpp](file:///<REPO_ROOT>/src/ui/scp_transfer.hpp) / [scp_transfer.cpp](file:///<REPO_ROOT>/src/ui/scp_transfer.cpp)，注册于 [src/ui/CMakeLists.txt](file:///<REPO_ROOT>/src/ui/CMakeLists.txt)）：
+  - `TransferMode::{Sftp, Scp}`，复用 `ProfileStore` `app_settings` 表键 `transfer_mode`（默认 `"sftp"`，可选 `"scp"`）；
+  - `findScpExecutable()` 自动探测 `PATH` 与 `C:\Windows\System32\OpenSSH\scp.exe`；
+  - `buildScpArguments()` 支持 `-r`、`-P`、`-J`、`-o HostKeyAlias=...`、`-i`、`-o BatchMode=no`、`-o ConnectTimeout=20`（目录上传目标传远端父目录，避免远端同名目录已存在时双层嵌套）；
+  - `buildScpEnvironment()` 复用 `terminal_launcher` 导出的 `resolveAskpassExecutable()` 与 `encodeUtf8Base64()`，通过进程级隔离环境变量注入 `SSHFM_ASKPASS_MAP` / `SSHFM_ASKPASS_PW_B64`、`SSH_ASKPASS`、`SSH_ASKPASS_REQUIRE=force`、`DISPLAY=sshfm:0`（零明文落盘，支持多跳密码）；
+  - `startScpTransfer()` 异步拉起 `QProcess`（输出上限 64 KB，处理 `FailedToStart` 与 `finished`），返回进程指针用于取消/断开时终止。
+- **设置对话框**（[settings_dialog.hpp](file:///<REPO_ROOT>/src/ui/dialogs/settings_dialog.hpp) / [settings_dialog.cpp](file:///<REPO_ROOT>/src/ui/dialogs/settings_dialog.cpp)）：新增「传输方式」下拉选项（`libssh SFTP（默认，异步滑窗）` / `系统 scp.exe（OpenSSH）`），并实时提示探测到的 `scp.exe` 路径。
+- **主窗口接线**（[main_window.hpp](file:///<REPO_ROOT>/src/ui/main_window.hpp) / [main_window.cpp](file:///<REPO_ROOT>/src/ui/main_window.cpp)）：新增 `runScpJob()` 与 `activeScpProcesses_`，在单文件/目录上传下载中按 `transfer_mode` 分流至 SCP，复用既有传输队列、取消、重试与完成后自动刷新远端/本地面板逻辑。
+
+### 13.2 VS Code 风格多标签页编辑器
+
+- **多标签重写**（[preview_editor_panel.hpp](file:///<REPO_ROOT>/src/ui/preview_editor_panel.hpp) / [preview_editor_panel.cpp](file:///<REPO_ROOT>/src/ui/preview_editor_panel.cpp)）：
+  - 引入可关闭、可拖动排序的 `EditorTabBar`（`QTabBar`），支持中键关闭与右键菜单（`关闭` / `关闭其他` / `关闭右侧` / `全部关闭`），展示文件类型图标、未保存 `● ` 前缀与 `[本地]` / `[远端]` 路径悬停提示；
+  - 每个标签页持有独立的 `QStackedWidget`、`CodeEditor`（独立撤销/重做、光标、滚动、语法高亮、脏状态、BOM/CRLF 保留）与图片视图（独立缩放/适应窗口）；
+  - 支持 `Ctrl+S` 保存当前页、`Ctrl+F` 当前页查找、`Ctrl+W` 关闭当前页、`Ctrl+Tab` / `Ctrl+Shift+Tab` 切换标签页；主题切换同步应用至所有已打开标签页与标签栏 QSS；
+  - 保留既有单标签兼容接口以兼容 `tests/qt/test_main_window.cpp`。
+- **主窗口接线**（[main_window.hpp](file:///<REPO_ROOT>/src/ui/main_window.hpp) / [main_window.cpp](file:///<REPO_ROOT>/src/ui/main_window.cpp)）：
+  - 双击/打开本地或远端文件时自动去重聚焦已打开标签或新建标签，异步加载结果按 `tabId` 精确写入对应标签（移除不再使用的 `previewLoadGen_`）；
+  - 保存时捕获 `tabId` 并调用 `markTabSaved(tabId)`；关闭主窗口前调用 `confirmDiscardAllIfDirty(this)` 逐项/批量确认未保存改动；
+  - 修复 `LocalFilePanel::fileActivated` 连接至带默认参数槽函数的信号槽签名，确保编译通过。
+
+### 13.3 构建、同步与冒烟验证
+
+- **构建**：`powershell -ExecutionPolicy Bypass -File tools\build.ps1 -NoSmoke` → **`BUILD OK`**（**0 `/W4` 告警、0 链接告警**）。
+- **产物同步**：已同步至 `dist\` 与 `<RELEASE_DIR>\`：
+  - `ssh-gui-fm.exe`：`1,436,160 B`，SHA-256 `8E33063518E148A4B9FE37182722271FC4F92C80BA6027F0103B0CCE6254C0CF`
+  - `sshfm-askpass.exe`：`31,744 B`，SHA-256 `9D93356E3E9215780AD03996DF6D26BD80E1235B3896698FB77DCB9950BC98E2`
+- **冒烟验证**：桌面 `<RELEASE_DIR>\ssh-gui-fm.exe`（`SSH_GUI_FM_SMOKE=1`）→ **`exit 0`**。
+
+### 13.4 修复 SCP 任务运行期间始终显示「排队中」+ 防挂起与实时进度（2026-12-30）
+
+- **根因**：
+  1. `MainWindow::runScpJob()` 启动 `scp.exe` 后未调用 `transferPanel_->setJobState(jobId, Running, "SCP")`，且 `scp.exe` 无内置字节回调，导致任务整个运行期间一直停留在初始状态「排队中」；
+  2. `startScpTransfer()` 未关闭子进程 `stdin`（可能被交互提示阻塞），也未加 `-o ServerAliveInterval=15` / `-o ClearAllForwardings=yes`（多跳配置含 `RemoteForward` 时易产生端口转发冲突）；
+  3. 缺少 SCP 启动/完成/耗时/退出码日志，且 `MainWindow` 独立维护 `nextTransferJobId_` 而未直接复用 `TransferQueuePanel::addJob()` 返回值。
+- **修复**：
+  - [main_window.cpp](file:///<REPO_ROOT>/src/ui/main_window.cpp) / [main_window.hpp](file:///<REPO_ROOT>/src/ui/main_window.hpp)：`runScpJob()` 启动即切至「传输中 SCP」，补充脱敏起止/耗时/退出码日志；单文件 SCP 下载挂载 250ms `QTimer`（随进程销毁）轮询本地文件大小以更新实时进度条；4 处上传/下载入口统一直接使用 `transferPanel_->addJob()` 返回的 `jobId` 并移除 `nextTransferJobId_`。
+  - [scp_transfer.cpp](file:///<REPO_ROOT>/src/ui/scp_transfer.cpp)：设置 `setStandardInputFile(QProcess::nullDevice())`、追加 `-o ServerAliveInterval=15` / `-o ServerAliveCountMax=3` / `-o ClearAllForwardings=yes`，输出缓存改为保留尾部 64 KB。
+  - [transfer_queue_panel.cpp](file:///<REPO_ROOT>/src/ui/transfer_queue_panel.cpp)：`Running` 尚无字节进度时显示忙碌指示动画；`updateProgress()` 自动切回 `[0, 1000]` 进度条并保留「传输中 SCP」标签后缀。
+- **验证与同步**：`tools\build.ps1 -NoSmoke` → **`BUILD OK`**（**0 `/W4` 与链接告警**）；已同步至 `dist\` 与 `<RELEASE_DIR>\`（`ssh-gui-fm.exe` `1,443,328 B`，SHA-256 `BAD1B1211779D1548156FABD9549BE5CC0CEFCF66F326C9C33B063C0CF79DC3A`）；冒烟测试 `exit 0`。
+
+## 14. GitHub 自动更新 + 全局主题/背景图/透明度 + SSH 隧道管理（2026-12-30）
+
+> 备份基线仍为本地分支 `backup/v0.1.0-pre-scp-tabs`（`f3c065a`）；本批改动待用户实机核实后再提交/发布。
+
+### 14.1 GitHub Releases 自动更新
+
+- **新增模块**（[auto_updater.hpp](file:///<REPO_ROOT>/src/ui/auto_updater.hpp) / [auto_updater.cpp](file:///<REPO_ROOT>/src/ui/auto_updater.cpp)，引入 `Qt6::Network` 与 `tls/qschannelbackend.dll`）：
+  - 启动 2.5s 后静默检查 `https://api.github.com/repos/hhthe1/ssh-gui-fm/releases/latest`（冒烟模式跳过；失败/离线/无更新不打扰用户）；
+  - 「帮助 → 检查更新...」支持手动检查并明确反馈结果（含 HTTP 404/403 说明）；
+  - 语义化版本对比发现新版本后弹窗展示更新说明，提供「立即下载并安装 / 打开发布页 / 稍后提醒」；
+  - 下载 Windows x64 `.zip` 资产带进度条并支持从 Release 正文自动提取/校验 SHA-256；校验通过且确认未保存标签后生成 PowerShell 自更新脚本，在主程序退出后覆盖安装目录并自动重启新版、清理临时目录。
+
+### 14.2 全局主题引擎与设置「主题」页
+
+- **动态全局主题引擎**（[theme.hpp](file:///<REPO_ROOT>/src/ui/theme.hpp) / [theme.cpp](file:///<REPO_ROOT>/src/ui/theme.cpp)）：
+  - 新增 `ThemeSettings`（预设 `浅色 / 深色 / 自定义`、主色调、窗口背景、面板表面、文字颜色、编辑窗口背景图与透明度 `0–100%`、侧边栏背景图与透明度 `0–100%`、窗口整体透明度 `40–100%`），持久化于 `app_settings` 表并兼容旧版 `editor_dark_theme`；
+  - `applyAppTheme()` 依据主题亮度同步生成全局 `QPalette` 与动态 QSS（覆盖主窗口、菜单、工具栏、标签栏、侧边栏、本地/远端文件列表、表格、对话框、输入框、滑块、进度条、滚动条、状态栏与提示框）。
+- **背景图与透明度渲染**：
+  - [code_editor.hpp](file:///<REPO_ROOT>/src/ui/code_editor.hpp) / [code_editor.cpp](file:///<REPO_ROOT>/src/ui/code_editor.cpp) 与 [preview_editor_panel.hpp](file:///<REPO_ROOT>/src/ui/preview_editor_panel.hpp) / [preview_editor_panel.cpp](file:///<REPO_ROOT>/src/ui/preview_editor_panel.cpp)：同步应用自定义表面色/文字色/强调色及编辑区 `cover` 背景图与透明度至全部已打开标签页；
+  - [site_sidebar.hpp](file:///<REPO_ROOT>/src/ui/site_sidebar.hpp) / [site_sidebar.cpp](file:///<REPO_ROOT>/src/ui/site_sidebar.cpp)、[local_file_panel.hpp](file:///<REPO_ROOT>/src/ui/local_file_panel.hpp) / [local_file_panel.cpp](file:///<REPO_ROOT>/src/ui/local_file_panel.cpp) 与远端 `ThemedBgWidget`：统一绘制侧边栏三页签背景图与透明度，树视图背景透明并保留半透明悬停/选中高亮。
+- **设置对话框标签化**（[settings_dialog.hpp](file:///<REPO_ROOT>/src/ui/dialogs/settings_dialog.hpp) / [settings_dialog.cpp](file:///<REPO_ROOT>/src/ui/dialogs/settings_dialog.cpp)）：拆分为「常规」（传输方式 + 外部终端）与「主题」两页，新增「应用」按钮支持即时预览、「恢复默认浅色主题」按钮与取消回滚。
+
+### 14.3 SSH 隧道管理与启动自启
+
+- **持久化**（[profile_store.hpp](file:///<REPO_ROOT>/src/core/profile/profile_store.hpp) / [profile_store.cpp](file:///<REPO_ROOT>/src/core/profile/profile_store.cpp)，保持 `core/` 零 Qt）：新增 `SshTunnel` 与 `ssh_tunnels` 表（`CREATE TABLE IF NOT EXISTS` 兼容既有 `profiles.db`）及增删改查接口。
+- **隧道管理器**（[tunnel_manager.hpp](file:///<REPO_ROOT>/src/ui/tunnel_manager.hpp) / [tunnel_manager.cpp](file:///<REPO_ROOT>/src/ui/tunnel_manager.cpp)）：
+  - 支持选择已保存连接配置或 `~/.ssh/config` 主机别名创建本地转发（`-L`）或远程转发（`-R`）；
+  - 复用 `ssh.exe -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3` + `buildScpEnvironment()`（`sshfm-askpass.exe` 多跳密码与 `HostKeyAlias`）+ 关闭 `stdin`；
+  - 程序启动自动创建全部勾选自启的隧道，若任一创建失败则汇总弹出提醒对话框（含具体原因）；退出时优雅终止所有托管隧道进程。
+- **界面入口**（[tunnel_dialog.hpp](file:///<REPO_ROOT>/src/ui/dialogs/tunnel_dialog.hpp) / [tunnel_dialog.cpp](file:///<REPO_ROOT>/src/ui/dialogs/tunnel_dialog.cpp) / [main_window.cpp](file:///<REPO_ROOT>/src/ui/main_window.cpp)）：挂载于「文件 → SSH 隧道...」，支持新建/编辑/删除/启动/停止/启动全部及实时状态与错误查看。
+
+### 14.4 构建、部署与冒烟验证
+
+- **构建**：`tools\build.ps1 -NoSmoke` → **`BUILD OK`**（**0 `/W4` 与链接告警**）。
+- **部署与同步**：已同步 `ssh-gui-fm.exe`（`1,632,768 B`，SHA-256 `CAABBFB18B9122106014D37521AFB5F8B37AA5CE4807DE66333A2080C95FC268`）与 `sshfm-askpass.exe`，并在 `dist\` 与 `<RELEASE_DIR>\` 执行 `windeployqt`（`Qt6Network.dll` 与 `tls\qschannelbackend.dll` 均已就绪，`build\` 保持纯净）。
+- **冒烟验证**：桌面 `<RELEASE_DIR>\ssh-gui-fm.exe`（`SSH_GUI_FM_SMOKE=1`）→ **`exit 0`**。
+
+### 14.5 修复 SSH 隧道重开退出码 255（Job Object 回收整棵进程树 + `-E` 日志捕获 + 8s 稳定判定）（2026-12-30）
+
+- **根因**：
+  1. 经 `ProxyJump` 创建的隧道会派生多层 `ssh.exe -W` 子进程，原 `proc->kill()` 仅终止父进程，容易残留子进程占用连接或远端端口（`-R` + `ExitOnForwardFailure=yes` 触发退出码 `255`）；
+  2. 原 `2.5s` 稳定定时器早于多级跳板握手完成即标记「运行中」，导致 `300ms` 后失败时漏弹自动启动失败提示；
+  3. 原 `QProcess::MergedChannels` 未能捕获 Windows OpenSSH 的实际报错文本，界面仅显示「退出码 255」。
+- **修复**（[tunnel_manager.hpp](file:///<REPO_ROOT>/src/ui/tunnel_manager.hpp) / [tunnel_manager.cpp](file:///<REPO_ROOT>/src/ui/tunnel_manager.cpp) / [tunnel_dialog.cpp](file:///<REPO_ROOT>/src/ui/dialogs/tunnel_dialog.cpp)）：
+  - 每个隧道绑定独立 Win32 Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` + `TerminateJobObject`），停止/退出/异常崩溃均由系统内核一次性清理整棵 `ssh.exe` + `ProxyJump` 进程树；
+  - 改用 `QProcess::SeparateChannels` 并为 `ssh.exe` 追加 `-E <tempLog>` 临时错误日志（退出即读取压缩并删除），精准展示真实 OpenSSH 报错（表格单元格增加完整 `tooltip`）；
+  - 启动稳定判定窗口由 `2.5s` 调整为 `8s`，覆盖多级跳板握手耗时。
+- **验证与同步**：`tools\build.ps1 -NoSmoke` → **`BUILD OK`**（**0 `/W4` 与链接告警**）；已同步至 `dist\` 与 `<RELEASE_DIR>\`（`ssh-gui-fm.exe` `1,636,352 B`，SHA-256 `4AC5AA795FC9FF595C2CE94A7DA3AF7EC06CA28326DF22A9910D2BE7DFEAFE4B`）；冒烟测试 `exit 0`。
+
+### 14.6 多开并发稳定性加固（隧道命名互斥量 + SQLite WAL + 独立日志 + 更新等待）（2026-12-30）
+
+- **背景**：用户定位同时打开两个 `ssh-gui-fm` 实例时，第二个实例自动启动同一条隧道会因端口已被第一个实例占用而报退出码 `255`。
+- **加固措施**：
+  1. **跨实例隧道互斥锁**（[tunnel_manager.hpp](file:///<REPO_ROOT>/src/ui/tunnel_manager.hpp) / [tunnel_manager.cpp](file:///<REPO_ROOT>/src/ui/tunnel_manager.cpp) / [tunnel_dialog.cpp](file:///<REPO_ROOT>/src/ui/dialogs/tunnel_dialog.cpp)）：按归一化端点（`-L:bind:localPort` 或 `-R:profile:bind:remotePort`）经 SHA-256 构造 Win32 命名互斥量 `Local\ssh-gui-fm-tunnel-<hash>`（支持 `WAIT_ABANDONED` 崩溃接管）；检测到其他存活窗口已托管该隧道时跳过重复启动、不弹错误窗，状态显示「运行中（其他窗口）」并禁用重复启动/误停，且打开对话框或点击「启动全部」时自动刷新外部状态；
+  2. **SQLite 并发安全**（[profile_store.cpp](file:///<REPO_ROOT>/src/core/profile/profile_store.cpp)）：启用 `PRAGMA journal_mode=WAL`，并将全部 13 处打开入口统一改为 `openDb()`（`setBusyTimeout(5000)`），避免多开同时读写站点/书签/隧道/主题配置时出现 `database is locked`；
+  3. **日志文件隔离**（[main.cpp](file:///<REPO_ROOT>/src/main.cpp)）：经 `Local\ssh-gui-fm-primary-log` 互斥量区分主/副实例，副实例自动写入 `ssh-gui-fm-<pid>.log`，避免 Windows 下 `rotating_file_sink` 轮转文件锁冲突；
+  4. **自动更新防文件占用**（[auto_updater.cpp](file:///<REPO_ROOT>/src/ui/auto_updater.cpp)）：PowerShell 自更新脚本额外等待全部 `ssh-gui-fm` 进程退出（上限 60s）后再覆盖安装。
+- **验证与同步**：`tools\build.ps1 -NoSmoke` → **`BUILD OK`**（**0 `/W4` 与链接告警**）；已同步至 `dist\` 与 `<RELEASE_DIR>\`（`ssh-gui-fm.exe` `1,642,496 B`，SHA-256 `0A40FC71831B15289A169A42474B815C246C5E45AFAD03E883E8FFB068946A22`）；冒烟测试 `exit 0`。

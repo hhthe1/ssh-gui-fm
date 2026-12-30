@@ -57,6 +57,12 @@ QString buildTerminalArguments(const TerminalSettings& settings,
                                const QString& remoteDir,
                                const QString& windowTitle);
 
+/// 查找或生成 SSH_ASKPASS 辅助程序（优先同目录 sshfm-askpass.exe）。
+QString resolveAskpassExecutable();
+
+/// 将 UTF-8 字符串编码为纯 ASCII Base64。
+QString encodeUtf8Base64(const std::string& text);
+
 /// 启动外部终端并自动执行 SSH 连接远端（remoteDir 非空时自动 cd 到该目录）。
 bool launchExternalTerminal(const TerminalSettings& settings,
                             const ConnectParams& params,

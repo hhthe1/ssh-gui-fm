@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(ssh-gui-fm
-    VERSION 0.1.0
+    VERSION 0.2.0
     DESCRIPTION "Native cross-platform SSH remote file manager (WinSCP alternative)"
     LANGUAGES CXX)
 
@@ -23,7 +23,7 @@ endif()
 # ---- 依赖 ----
 # Qt6：官方/aqtinstall 预编译二进制（经 CMAKE_PREFIX_PATH 注入，不走 vcpkg）
 # 非 Qt 依赖：vcpkg manifest 模式（见 vcpkg.json）
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Svg)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Svg Network)
 find_package(spdlog CONFIG REQUIRED)
 
 # ---- 头文件依赖守卫（phase1 日志 §6.8；构建工程事故第五例根因修复）----

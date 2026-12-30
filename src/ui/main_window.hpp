@@ -32,6 +32,8 @@
 
 #include <QMainWindow>
 #include <QModelIndex>
+#include <QPointer>
+#include <QProcess>
 
 #include <atomic>
 #include <deque>
@@ -62,14 +64,18 @@ class QWidget;
 
 namespace sshfm::ui {
 
+class AutoUpdater;
 class LocalFilePanel;
 class PreviewEditorPanel;
 class SiteSidebar;
+class ThemedBgWidget;
 class TransferQueuePanel;
+class TunnelManager;
 class RemoteFsModel;
 class RemoteFsProxyModel;
 class SessionController;
 struct ConnectParams;
+struct ThemeSettings;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -157,17 +163,20 @@ private:
 
     // ---- 右侧文本编辑 / 图片阅览 ----
     void openSelectedRemoteInEditor();
-    void openLocalFileInEditor(const QString& localPath);
+    void openLocalFileInEditor(const QString& localPath, bool forceReload = false);
     void openRemoteFileInEditor(const std::string& remotePath, const QString& displayName,
-                                std::uint64_t expectedBytes, std::uint32_t remoteMode);
+                                std::uint64_t expectedBytes, std::uint32_t remoteMode,
+                                bool forceReload = false);
     void saveCurrentEditorFile();
     void reloadCurrentEditorFile();
     void runRemoteRecursiveSearch();
     void onRemoteSearchResultActivated(QListWidgetItem* item);
 
-    // ---- 外部终端与设置 ----
+    // ---- 外部终端、设置、隧道、主题与自动更新 ----
     void openRemoteTerminal();
     void openSettingsDialog();
+    void openTunnelDialog();
+    void applyGlobalTheme(const ThemeSettings& theme);
 
     // ---- T1.6 传输（上传/下载 + 传输队列面板 + 拖拽）----
     void actUploadFile();
@@ -179,6 +188,10 @@ private:
                            const QString& localPath, std::uint64_t expectedBytes = 0);
     void startDownloadDirectory(const std::string& remotePath, const QString& remoteName,
                                 const QString& localDir);
+    void runScpJob(int jobId, bool isUpload, bool isDirectory,
+                   const QString& localPath, const std::string& remotePath,
+                   const QString& displayLabel, std::uint64_t expectedBytes,
+                   const std::shared_ptr<std::atomic_bool>& cancel);
     void handleDroppedUrls(const QList<QUrl>& urls);
     void handleLocalUploadRequested(const QStringList& localPaths);
     void handleRemoteItemsDropped(const QByteArray& mimePayload, const QString& targetLocalDir);
@@ -213,7 +226,7 @@ private:
     QTabWidget* leftTabs_ = nullptr;
     SiteSidebar* siteSidebar_ = nullptr;
     LocalFilePanel* localPanel_ = nullptr;
-    QWidget* remotePanel_ = nullptr;
+    ThemedBgWidget* remotePanel_ = nullptr;
     PreviewEditorPanel* previewPanel_ = nullptr;
     RemoteFsModel* model_ = nullptr;
     RemoteFsProxyModel* proxy_ = nullptr;
@@ -237,7 +250,6 @@ private:
     bool sidebarTargetVisible_ = true;
     bool loading_ = false;          // 导航/加载在飞：禁用重复导航与操作
     bool simulatedConnected_ = false;  // 测试接缝：模拟连接态（Qt 自动化回归，见 setSimulatedConnectionForTest）
-    std::uint64_t previewLoadGen_ = 0; // 预览异步加载代次（防快速切换文件时过期回包覆盖）
 
     // ---- T1.6 / T2.5 传输队列（aio 滑窗 + 并发受控调度 + 失败/取消重试）----
     struct TransferJobSpec {
@@ -255,18 +267,23 @@ private:
     TransferQueuePanel* transferPanel_ = nullptr;
     /// 任务 id → 取消标志（body 捕获 shared_ptr；面板取消按钮 → 置位）。
     std::unordered_map<int, std::shared_ptr<std::atomic_bool>> transferCancelFlags_;
+    /// 任务 id → 在飞的 scp.exe 子进程（用于取消/断开时终止）。
+    std::unordered_map<int, QPointer<QProcess>> activeScpProcesses_;
     /// 任务 id → 原始传输参数（供失败/取消后点击「重试」按原路径重新入队）。
     std::unordered_map<int, TransferJobSpec> transferSpecs_;
     std::deque<PendingTransfer> pendingTransfers_;
     int activeTransferCount_ = 0;
     static constexpr int kMaxConcurrentTransfers = 2;
-    int nextTransferJobId_ = 0;
     QString lastDownloadDir_;  // 记住上次下载目录（空 → DownloadLocation；实机对话框修复轮）
 
     // ---- T1.6 站点配置（SQLite 元数据 + Credential Manager 秘密 + ~/.ssh 导入）----
     std::unique_ptr<core::profile::ProfileStore> profileStore_;
     core::profile::WinCredStore winCredStore_;
     QString activeProfileName_;
+
+    // ---- 隧道管理 & 自动更新 ----
+    TunnelManager* tunnelManager_ = nullptr;
+    AutoUpdater* autoUpdater_ = nullptr;
 
     QAction* actConnect_ = nullptr;
     QAction* actCancelConnect_ = nullptr;
@@ -276,6 +293,8 @@ private:
     QAction* actOpenPreview_ = nullptr;
     QAction* actSaveEditor_ = nullptr;
     QAction* actOpenTerminal_ = nullptr;
+    QAction* actTunnels_ = nullptr;
+    QAction* actCheckUpdate_ = nullptr;
     QAction* actSettings_ = nullptr;
     QAction* actRefresh_ = nullptr;
     QAction* actNewFolder_ = nullptr;

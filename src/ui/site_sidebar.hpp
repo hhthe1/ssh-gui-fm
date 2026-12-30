@@ -14,6 +14,8 @@
 //   - 不直接持有 SessionController：通过信号交给 MainWindow 编排。
 // ============================================================================
 
+#include <QColor>
+#include <QPixmap>
 #include <QWidget>
 
 #include <string>
@@ -44,6 +46,9 @@ public:
     /// 便捷刷新：使用上次传入的 sshHosts（无则重新扫描默认 ~/.ssh/config）。
     void reload();
 
+    /// 设置侧边栏背景图与不透明度（0..100%，空路径清除）。
+    void setBackgroundTheme(const QColor& baseColor, const QString& imagePath, int opacityPercent);
+
     /// 测试访问器
     QTreeWidget* treeForTest() const noexcept { return tree_; }
 
@@ -55,6 +60,9 @@ signals:
     void editSshHostRequested(const QString& alias);
     void navigateBookmarkRequested(const QString& remotePath);
     void collapseRequested();
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
 
 private:
     enum class ItemKind : int { Group = 0, Profile, SshHost, Bookmark };
@@ -74,6 +82,9 @@ private:
     QPushButton* btnNew_ = nullptr;
     QPushButton* btnRefresh_ = nullptr;
     QPushButton* btnCollapse_ = nullptr;
+    QColor bgColor_;
+    QPixmap bgPixmap_;
+    int bgOpacity_ = 0;
 };
 
 } // namespace sshfm::ui

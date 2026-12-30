@@ -93,6 +93,13 @@ std::string sqliteErrorText(const SQLite::Exception& e) {
     return std::string("sqlite: ") + e.what();
 }
 
+/// 打开数据库并统一设置 5 秒 busy_timeout，保障多开进程并发读写安全。
+SQLite::Database openDb(const std::string& path, int flags) {
+    SQLite::Database db(path, flags);
+    db.setBusyTimeout(5000);
+    return db;
+}
+
 } // namespace
 
 // ============================== ProfileStore ==============================
@@ -101,7 +108,8 @@ ProfileStore::ProfileStore(const std::string& dbPath) : dbPath_(dbPath) {}
 
 StoreResult ProfileStore::init(std::string& errorText) {
     try {
-        SQLite::Database db(dbPath_, SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
+        SQLite::Database db = openDb(dbPath_, SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
+        db.exec("PRAGMA journal_mode=WAL");
         db.exec(
             "CREATE TABLE IF NOT EXISTS profiles ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -138,6 +146,17 @@ StoreResult ProfileStore::init(std::string& errorText) {
             "label TEXT NOT NULL,"
             "remote_path TEXT NOT NULL,"
             "UNIQUE(profile_name, remote_path))");
+        db.exec(
+            "CREATE TABLE IF NOT EXISTS ssh_tunnels ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            "name TEXT NOT NULL DEFAULT '',"
+            "profile_name TEXT NOT NULL,"
+            "is_reverse INTEGER NOT NULL DEFAULT 0,"
+            "bind_host TEXT NOT NULL DEFAULT '127.0.0.1',"
+            "local_port INTEGER NOT NULL,"
+            "remote_host TEXT NOT NULL DEFAULT '127.0.0.1',"
+            "remote_port INTEGER NOT NULL,"
+            "auto_start INTEGER NOT NULL DEFAULT 1)");
         return {true, {}};
     } catch (const SQLite::Exception& e) {
         errorText = sqliteErrorText(e);
@@ -151,7 +170,7 @@ StoreResult ProfileStore::save(Profile& p, std::string& errorText) {
         return {false, errorText};
     }
     try {
-        SQLite::Database db(dbPath_, SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
+        SQLite::Database db = openDb(dbPath_, SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
         SQLite::Statement st(
             db,
             "INSERT INTO profiles(name, host, port, username, auth_method, private_key_path,"
@@ -184,7 +203,7 @@ StoreResult ProfileStore::save(Profile& p, std::string& errorText) {
 
 bool ProfileStore::loadAll(std::vector<Profile>& out, std::string& errorText) const {
     try {
-        SQLite::Database db(dbPath_, SQLite::OPEN_READONLY);
+        SQLite::Database db = openDb(dbPath_, SQLite::OPEN_READONLY);
         SQLite::Statement st(
             db,
             "SELECT id, name, host, port, username, auth_method, private_key_path,"
@@ -213,7 +232,7 @@ bool ProfileStore::loadAll(std::vector<Profile>& out, std::string& errorText) co
 bool ProfileStore::findByName(const std::string& name, Profile& out,
                               std::string& errorText) const {
     try {
-        SQLite::Database db(dbPath_, SQLite::OPEN_READONLY);
+        SQLite::Database db = openDb(dbPath_, SQLite::OPEN_READONLY);
         SQLite::Statement st(
             db,
             "SELECT id, name, host, port, username, auth_method, private_key_path,"
@@ -240,7 +259,7 @@ bool ProfileStore::findByName(const std::string& name, Profile& out,
 
 StoreResult ProfileStore::removeByName(const std::string& name, std::string& errorText) {
     try {
-        SQLite::Database db(dbPath_, SQLite::OPEN_READWRITE);
+        SQLite::Database db = openDb(dbPath_, SQLite::OPEN_READWRITE);
         SQLite::Statement st(db, "DELETE FROM profiles WHERE name = ?");
         st.bind(1, name);
         const int changes = st.exec();
@@ -271,7 +290,7 @@ StoreResult ProfileStore::setSetting(const std::string& key, const std::string& 
         return {false, errorText};
     }
     try {
-        SQLite::Database db(dbPath_, SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
+        SQLite::Database db = openDb(dbPath_, SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
         db.exec(
             "CREATE TABLE IF NOT EXISTS app_settings ("
             "key TEXT PRIMARY KEY,"
@@ -301,7 +320,7 @@ std::string ProfileStore::getSetting(const std::string& key, std::string& errorT
         return {};
     }
     try {
-        SQLite::Database db(dbPath_, SQLite::OPEN_READONLY);
+        SQLite::Database db = openDb(dbPath_, SQLite::OPEN_READONLY);
         SQLite::Statement tbl(
             db,
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_settings'");
@@ -335,7 +354,7 @@ StoreResult ProfileStore::addBookmark(RemoteBookmark& b, std::string& errorText)
     }
     const std::string label = b.label.empty() ? b.remotePath : b.label;
     try {
-        SQLite::Database db(dbPath_, SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
+        SQLite::Database db = openDb(dbPath_, SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
         db.exec(
             "CREATE TABLE IF NOT EXISTS remote_bookmarks ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -373,7 +392,7 @@ bool ProfileStore::listBookmarks(const std::string& profileName,
                                  std::vector<RemoteBookmark>& out,
                                  std::string& errorText) const {
     try {
-        SQLite::Database db(dbPath_, SQLite::OPEN_READONLY);
+        SQLite::Database db = openDb(dbPath_, SQLite::OPEN_READONLY);
         SQLite::Statement tbl(
             db,
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='remote_bookmarks'");
@@ -417,11 +436,117 @@ bool ProfileStore::listBookmarks(const std::string& profileName,
 
 StoreResult ProfileStore::removeBookmarkById(int id, std::string& errorText) {
     try {
-        SQLite::Database db(dbPath_, SQLite::OPEN_READWRITE);
+        SQLite::Database db = openDb(dbPath_, SQLite::OPEN_READWRITE);
         SQLite::Statement st(db, "DELETE FROM remote_bookmarks WHERE id = ?");
         st.bind(1, id);
         if (st.exec() == 0) {
             errorText = "bookmark not found: " + std::to_string(id);
+            return {false, errorText};
+        }
+        return {true, {}};
+    } catch (const SQLite::Exception& e) {
+        errorText = sqliteErrorText(e);
+        return {false, errorText};
+    }
+}
+
+StoreResult ProfileStore::saveTunnel(SshTunnel& t, std::string& errorText) {
+    if (t.profileName.empty()) {
+        errorText = "tunnel profile is empty";
+        return {false, errorText};
+    }
+    if (t.localPort <= 0 || t.localPort > 65535 || t.remotePort <= 0 || t.remotePort > 65535) {
+        errorText = "tunnel port out of range (1-65535)";
+        return {false, errorText};
+    }
+    const std::string bindHost = t.bindHost.empty() ? "127.0.0.1" : t.bindHost;
+    const std::string remoteHost = t.remoteHost.empty() ? "127.0.0.1" : t.remoteHost;
+    try {
+        SQLite::Database db = openDb(dbPath_, SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
+        if (t.id > 0) {
+            SQLite::Statement st(
+                db,
+                "UPDATE ssh_tunnels SET name=?, profile_name=?, is_reverse=?, bind_host=?,"
+                " local_port=?, remote_host=?, remote_port=?, auto_start=? WHERE id=?");
+            st.bind(1, t.name);
+            st.bind(2, t.profileName);
+            st.bind(3, t.isReverse ? 1 : 0);
+            st.bind(4, bindHost);
+            st.bind(5, t.localPort);
+            st.bind(6, remoteHost);
+            st.bind(7, t.remotePort);
+            st.bind(8, t.autoStart ? 1 : 0);
+            st.bind(9, t.id);
+            if (st.exec() == 0) {
+                errorText = "tunnel not found: " + std::to_string(t.id);
+                return {false, errorText};
+            }
+        } else {
+            SQLite::Statement st(
+                db,
+                "INSERT INTO ssh_tunnels(name, profile_name, is_reverse, bind_host,"
+                " local_port, remote_host, remote_port, auto_start)"
+                " VALUES(?,?,?,?,?,?,?,?)");
+            st.bind(1, t.name);
+            st.bind(2, t.profileName);
+            st.bind(3, t.isReverse ? 1 : 0);
+            st.bind(4, bindHost);
+            st.bind(5, t.localPort);
+            st.bind(6, remoteHost);
+            st.bind(7, t.remotePort);
+            st.bind(8, t.autoStart ? 1 : 0);
+            st.exec();
+            t.id = static_cast<int>(db.getLastInsertRowid());
+        }
+        t.bindHost = bindHost;
+        t.remoteHost = remoteHost;
+        return {true, {}};
+    } catch (const SQLite::Exception& e) {
+        errorText = sqliteErrorText(e);
+        return {false, errorText};
+    }
+}
+
+bool ProfileStore::loadAllTunnels(std::vector<SshTunnel>& out, std::string& errorText) const {
+    try {
+        SQLite::Database db = openDb(dbPath_, SQLite::OPEN_READONLY);
+        SQLite::Statement tbl(
+            db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ssh_tunnels'");
+        out.clear();
+        if (!tbl.executeStep()) {
+            return true;
+        }
+        SQLite::Statement st(
+            db,
+            "SELECT id, name, profile_name, is_reverse, bind_host, local_port,"
+            " remote_host, remote_port, auto_start FROM ssh_tunnels ORDER BY id");
+        while (st.executeStep()) {
+            SshTunnel t;
+            t.id = st.getColumn(0).getInt();
+            t.name = st.getColumn(1).getString();
+            t.profileName = st.getColumn(2).getString();
+            t.isReverse = st.getColumn(3).getInt() != 0;
+            t.bindHost = st.getColumn(4).getString();
+            t.localPort = st.getColumn(5).getInt();
+            t.remoteHost = st.getColumn(6).getString();
+            t.remotePort = st.getColumn(7).getInt();
+            t.autoStart = st.getColumn(8).getInt() != 0;
+            out.push_back(std::move(t));
+        }
+        return true;
+    } catch (const SQLite::Exception& e) {
+        errorText = sqliteErrorText(e);
+        return false;
+    }
+}
+
+StoreResult ProfileStore::removeTunnelById(int id, std::string& errorText) {
+    try {
+        SQLite::Database db = openDb(dbPath_, SQLite::OPEN_READWRITE);
+        SQLite::Statement st(db, "DELETE FROM ssh_tunnels WHERE id = ?");
+        st.bind(1, id);
+        if (st.exec() == 0) {
+            errorText = "tunnel not found: " + std::to_string(id);
             return {false, errorText};
         }
         return {true, {}};

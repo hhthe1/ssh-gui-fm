@@ -67,18 +67,23 @@
 #include "core/sftp/sftp_pipeline.hpp"
 #include "core/sftp/transfer.hpp"
 #include "core/ssh/ssh_config.hpp"
+#include "ui/auto_updater.hpp"
 #include "ui/dialogs/chmod_dialog.hpp"
 #include "ui/dialogs/connect_dialog.hpp"
 #include "ui/dialogs/settings_dialog.hpp"
+#include "ui/dialogs/tunnel_dialog.hpp"
+#include "ui/scp_transfer.hpp"
 #include "ui/icon_theme.hpp"
 #include "ui/local_file_panel.hpp"
 #include "ui/preview_editor_panel.hpp"
 #include "ui/terminal_launcher.hpp"
+#include "ui/theme.hpp"
 #include "ui/models/remote_fs_model.hpp"
 #include "ui/models/remote_fs_proxy_model.hpp"
 #include "ui/session_controller.hpp"
 #include "ui/site_sidebar.hpp"
 #include "ui/transfer_queue_panel.hpp"
+#include "ui/tunnel_manager.hpp"
 
 namespace sshfm::ui {
 
@@ -215,16 +220,42 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         }
     }
 
+    tunnelManager_ = new TunnelManager(profileStore_.get(), &winCredStore_, this);
+    autoUpdater_ = new AutoUpdater(this, this);
+
     setupUi();
     restoreLocalFolder();
     setupActions();
     setupConnections();
+    applyGlobalTheme(loadThemeSettings(profileStore_.get()));
     rebuildBreadcrumb();  // 初始：根 "/"
     updateActionStates();
 
-    // 冒烟模式跳过启动自动连接（避免 headless 测试触网或弹认证框）
+    connect(tunnelManager_, &TunnelManager::autoStartFailed, this,
+            [this](const QStringList& failures) {
+                QMessageBox::warning(
+                    this, tr("SSH 隧道自动创建失败"),
+                    tr("以下自动启动的 SSH 隧道创建失败：\n\n%1").arg(failures.join(QLatin1Char('\n'))));
+            });
+    connect(autoUpdater_, &AutoUpdater::readyToRestart, this, [this](bool* allowQuit) {
+        if (previewPanel_ != nullptr && !previewPanel_->confirmDiscardAllIfDirty(this)) {
+            *allowQuit = false;
+            return;
+        }
+        saveWorkspaceFolders();
+        if (tunnelManager_ != nullptr) {
+            tunnelManager_->stopAll();
+        }
+        *allowQuit = true;
+    });
+
+    // 冒烟模式跳过启动自动连接/隧道/联网检查（避免 headless 测试触网或弹框）
     if (!qEnvironmentVariableIsSet("SSH_GUI_FM_SMOKE") && profileStore_ != nullptr) {
         QTimer::singleShot(0, this, &MainWindow::tryAutoConnect);
+        QTimer::singleShot(600, tunnelManager_, &TunnelManager::startAllAutoTunnels);
+        QTimer::singleShot(2500, autoUpdater_, [this] {
+            autoUpdater_->checkForUpdates(true);
+        });
     }
 }
 
@@ -369,7 +400,7 @@ void MainWindow::setupUi() {
     connect(remoteSearchList_, &QListWidget::itemActivated, this,
             &MainWindow::onRemoteSearchResultActivated);
 
-    remotePanel_ = new QWidget(this);
+    remotePanel_ = new ThemedBgWidget(this);
     remotePanel_->setObjectName(QStringLiteral("RemoteFilePanel"));
     auto* remoteVBox = new QVBoxLayout(remotePanel_);
     remoteVBox->setContentsMargins(0, 0, 0, 0);
@@ -462,8 +493,18 @@ void MainWindow::setupActions() {
 
     actSettings_ = new QAction(appIcon(QStringLiteral("settings")), tr("设置(&,)..."), this);
     actSettings_->setShortcut(QKeySequence(QStringLiteral("Ctrl+,")));
-    actSettings_->setToolTip(tr("选择外部终端（PowerShell / Windows Terminal / CMD / Tabby / 自定义）"));
+    actSettings_->setToolTip(tr("配置外部终端、传输方式、全局主题与背景图"));
     connect(actSettings_, &QAction::triggered, this, &MainWindow::openSettingsDialog);
+
+    actTunnels_ = new QAction(appIcon(QStringLiteral("connect")), tr("SSH 隧道(&U)..."), this);
+    actTunnels_->setToolTip(tr("管理本地/远程端口转发隧道（启动时自动创建）"));
+    connect(actTunnels_, &QAction::triggered, this, &MainWindow::openTunnelDialog);
+
+    actCheckUpdate_ = new QAction(appIcon(QStringLiteral("refresh")), tr("检查更新(&U)..."), this);
+    actCheckUpdate_->setToolTip(tr("连接 GitHub 检查是否有新版本并自动下载安装"));
+    connect(actCheckUpdate_, &QAction::triggered, this, [this] {
+        autoUpdater_->checkForUpdates(false);
+    });
 
     actRefresh_ = new QAction(appIcon(QStringLiteral("refresh")), tr("刷新(&R)"), this);
     actRefresh_->setShortcut(QKeySequence::Refresh);  // F5
@@ -531,6 +572,7 @@ void MainWindow::setupActions() {
     fileMenu->addAction(actCancelConnect_);
     fileMenu->addAction(actDisconnect_);
     fileMenu->addSeparator();
+    fileMenu->addAction(actTunnels_);
     fileMenu->addAction(actSaveEditor_);
     fileMenu->addAction(actSettings_);
     fileMenu->addSeparator();
@@ -564,6 +606,9 @@ void MainWindow::setupActions() {
 
     QMenu* navMenu = menuBar()->addMenu(tr("导航(&N)"));
     navMenu->addAction(actGoParent_);
+
+    QMenu* helpMenu = menuBar()->addMenu(tr("帮助(&H)"));
+    helpMenu->addAction(actCheckUpdate_);
 
     // ---- 工具栏 ----
     QToolBar* toolbar = addToolBar(tr("主工具栏"));
@@ -641,7 +686,7 @@ void MainWindow::setupConnections() {
 
     // T2.1：本地面板交互（双向拖拽 / 右键上传 / 双击打开编辑预览）
     connect(localPanel_, &LocalFilePanel::fileActivated, this,
-            &MainWindow::openLocalFileInEditor);
+            [this](const QString& path) { openLocalFileInEditor(path); });
     connect(localPanel_, &LocalFilePanel::uploadRequested, this,
             &MainWindow::handleLocalUploadRequested);
     connect(localPanel_, &LocalFilePanel::remoteItemsDropped, this,
@@ -655,10 +700,16 @@ void MainWindow::setupConnections() {
     connect(previewPanel_, &PreviewEditorPanel::stateChanged, this,
             &MainWindow::updateActionStates);
     connect(previewPanel_, &PreviewEditorPanel::themeChanged, this, [this](bool dark) {
-        if (profileStore_ != nullptr) {
-            std::string err;
-            (void)profileStore_->setSetting("editor_dark_theme", dark ? "1" : "0", err);
-        }
+        ThemeSettings ts = loadThemeSettings(profileStore_.get());
+        const ThemeSettings preset = dark ? darkThemePreset() : lightThemePreset();
+        ts.preset = preset.preset;
+        ts.accentColor = preset.accentColor;
+        ts.windowBg = preset.windowBg;
+        ts.surfaceBg = preset.surfaceBg;
+        ts.textColor = preset.textColor;
+        QString err;
+        (void)saveThemeSettings(profileStore_.get(), ts, err);
+        applyGlobalTheme(ts);
     });
 }
 
@@ -878,6 +929,12 @@ void MainWindow::onConnectionStateChanged() {
         activeProfileName_.clear();
         pendingTransfers_.clear();
         activeTransferCount_ = 0;
+        for (auto& kv : activeScpProcesses_) {
+            if (kv.second) {
+                kv.second->kill();
+            }
+        }
+        activeScpProcesses_.clear();
         ++remoteSearchGen_;
         if (remoteSearchPanel_ != nullptr) {
             remoteSearchPanel_->setVisible(false);
@@ -964,10 +1021,7 @@ void MainWindow::restoreLocalFolder() {
             leftTabs_->setCurrentIndex(idx);
         }
     }
-    const std::string savedDark = profileStore_->getSetting("editor_dark_theme", err);
-    if (!savedDark.empty() && previewPanel_ != nullptr) {
-        previewPanel_->setDarkTheme(savedDark == "1");
-    }
+    // 主题在构造期统一经 applyGlobalTheme(loadThemeSettings(...)) 恢复
 }
 
 std::string MainWindow::currentRemoteDirSettingKey() const {
@@ -1196,6 +1250,105 @@ void MainWindow::actUploadFile() {
     startUploadLocal(path);
 }
 
+void MainWindow::runScpJob(int jobId, bool isUpload, bool isDirectory,
+                           const QString& localPath, const std::string& remotePath,
+                           const QString& displayLabel, std::uint64_t expectedBytes,
+                           const std::shared_ptr<std::atomic_bool>& cancel) {
+    enqueueTransferJob(
+        jobId, [this, jobId, isUpload, isDirectory, localPath, remotePath, displayLabel,
+                expectedBytes, cancel] {
+            if (cancel->load(std::memory_order_acquire)) {
+                transferPanel_->setJobState(jobId, TransferQueuePanel::JobState::Cancelled);
+                transferCancelFlags_.erase(jobId);
+                activeTransferCount_ = std::max(0, activeTransferCount_ - 1);
+                pumpTransferQueue();
+                return;
+            }
+            const int64_t startedMs = steadyNowMs();
+            const ConnectParams params = controller_->connectedParams();
+            const QString remotePathQ = QString::fromStdString(remotePath);
+            // 立即将队列状态从「排队中」切换为「传输中 SCP」（避免 scp 运行期间始终显示排队）
+            transferPanel_->setJobState(jobId, TransferQueuePanel::JobState::Running,
+                                        QStringLiteral("SCP"));
+            spdlog::info("[ui] SCP 传输开始: job={} dir={} isDir={} file={}",
+                         jobId, isUpload ? "upload" : "download", isDirectory,
+                         displayLabel.toStdString());
+            QProcess* proc = startScpTransfer(
+                this, params, isUpload, isDirectory, localPath, remotePathQ,
+                [this, jobId, isUpload, displayLabel, expectedBytes, cancel, startedMs](
+                    bool ok, int exitCode, const QString& errText) {
+                    activeScpProcesses_.erase(jobId);
+                    const int64_t elapsedMs = steadyNowMs() - startedMs;
+                    TransferQueuePanel::JobState state;
+                    QString detail;
+                    if (cancel->load(std::memory_order_acquire)) {
+                        state = TransferQueuePanel::JobState::Cancelled;
+                    } else if (ok) {
+                        state = TransferQueuePanel::JobState::Done;
+                        if (expectedBytes > 0) {
+                            transferPanel_->updateProgress(jobId, expectedBytes);
+                        }
+                        detail = QStringLiteral("SCP");
+                    } else {
+                        state = TransferQueuePanel::JobState::Failed;
+                        detail = errText;
+                    }
+                    transferPanel_->setJobState(jobId, state, detail);
+                    transferCancelFlags_.erase(jobId);
+                    activeTransferCount_ = std::max(0, activeTransferCount_ - 1);
+                    if (state == TransferQueuePanel::JobState::Done) {
+                        spdlog::info("[ui] SCP 传输完成: job={} dir={} file={} elapsed={}ms",
+                                     jobId, isUpload ? "upload" : "download",
+                                     displayLabel.toStdString(), elapsedMs);
+                        statusBar()->showMessage(
+                            tr("%1完成（SCP）：%2").arg(isUpload ? tr("上传") : tr("下载"),
+                                                        displayLabel));
+                        if (isUpload) {
+                            refreshCurrent();
+                        } else if (localPanel_ != nullptr) {
+                            localPanel_->refresh();
+                        }
+                    } else if (state == TransferQueuePanel::JobState::Cancelled) {
+                        spdlog::info("[ui] SCP 传输已取消: job={} file={} elapsed={}ms",
+                                     jobId, displayLabel.toStdString(), elapsedMs);
+                    } else if (state == TransferQueuePanel::JobState::Failed) {
+                        spdlog::error("[ui] SCP 传输失败: job={} file={} exit={} elapsed={}ms — {}",
+                                      jobId, displayLabel.toStdString(), exitCode, elapsedMs,
+                                      errText.toStdString());
+                    }
+                    pumpTransferQueue();
+                });
+            if (proc != nullptr) {
+                activeScpProcesses_[jobId] = proc;
+                // 单文件 SCP 下载：定时轮询本地文件增长量以实时更新字节数与进度条
+                if (!isUpload && !isDirectory) {
+                    auto* pollTimer = new QTimer(proc);
+                    pollTimer->setInterval(250);
+                    connect(pollTimer, &QTimer::timeout, proc,
+                            [this, jobId, localPath, expectedBytes, cancel] {
+                                if (cancel->load(std::memory_order_acquire) ||
+                                    activeScpProcesses_.find(jobId) == activeScpProcesses_.end()) {
+                                    return;
+                                }
+                                const QFileInfo fi(localPath);
+                                if (!fi.exists()) {
+                                    return;
+                                }
+                                std::uint64_t bytes =
+                                    static_cast<std::uint64_t>(std::max<qint64>(0, fi.size()));
+                                if (expectedBytes > 0) {
+                                    bytes = std::min(bytes, expectedBytes);
+                                }
+                                if (bytes > 0) {
+                                    transferPanel_->updateProgress(jobId, bytes);
+                                }
+                            });
+                    pollTimer->start();
+                }
+            }
+        });
+}
+
 void MainWindow::startUploadLocal(const QString& localPath) {
     if (!isConnected()) {
         return;
@@ -1208,13 +1361,19 @@ void MainWindow::startUploadLocal(const QString& localPath) {
     const std::string remoteTarget =
         core::sftp::joinRemotePath(model_->currentPathRaw(), fi.fileName().toStdString());
 
-    const int jobId = nextTransferJobId_++;
+    const int jobId =
+        transferPanel_->addJob(fi.fileName(), TransferQueuePanel::Direction::Upload, fi.size());
     auto cancel = std::make_shared<std::atomic_bool>(false);
     transferCancelFlags_[jobId] = cancel;
     transferSpecs_[jobId] = TransferJobSpec{
         true, false, remoteTarget, fi.fileName(), localPath,
         static_cast<std::uint64_t>(std::max<qint64>(0, fi.size()))};
-    transferPanel_->addJob(fi.fileName(), TransferQueuePanel::Direction::Upload, fi.size());
+
+    if (loadTransferMode(profileStore_.get()) == TransferMode::Scp) {
+        runScpJob(jobId, true, false, localPath, remoteTarget, fi.fileName(),
+                  static_cast<std::uint64_t>(std::max<qint64>(0, fi.size())), cancel);
+        return;
+    }
 
     auto lastPostMs = std::make_shared<std::atomic<int64_t>>(0);
     auto progressFn = [this, jobId, lastPostMs](std::uint64_t transferred, std::uint64_t) {
@@ -1287,13 +1446,20 @@ void MainWindow::startUploadDirectory(const QString& localPath) {
     const std::string remoteTarget =
         core::sftp::joinRemotePath(model_->currentPathRaw(), fi.fileName().toStdString());
 
-    const int jobId = nextTransferJobId_++;
+    const int jobId = transferPanel_->addJob(fi.fileName() + QStringLiteral("（目录）"),
+                                             TransferQueuePanel::Direction::Upload,
+                                             0);  // 总量未知
     auto cancel = std::make_shared<std::atomic_bool>(false);
     transferCancelFlags_[jobId] = cancel;
     transferSpecs_[jobId] =
         TransferJobSpec{true, true, remoteTarget, fi.fileName(), localPath, 0};
-    transferPanel_->addJob(fi.fileName() + QStringLiteral("（目录）"),
-                           TransferQueuePanel::Direction::Upload, 0);  // 总量未知
+
+    if (loadTransferMode(profileStore_.get()) == TransferMode::Scp) {
+        // scp -r <localDir> <host>:<remoteParent> 无论目标子目录是否已存在都不会双层嵌套
+        runScpJob(jobId, true, true, localPath, model_->currentPathRaw(), fi.fileName(), 0,
+                  cancel);
+        return;
+    }
 
     auto lastPostMs = std::make_shared<std::atomic<int64_t>>(0);
     auto progressFn = [this, jobId, lastPostMs](std::uint64_t transferred, std::uint64_t) {
@@ -1482,12 +1648,17 @@ void MainWindow::startDownloadFile(const std::string& remotePath, const QString&
     if (!isConnected()) {
         return;
     }
-    const int jobId = nextTransferJobId_++;
+    const int jobId = transferPanel_->addJob(remoteName, TransferQueuePanel::Direction::Download,
+                                             expectedBytes);
     auto cancel = std::make_shared<std::atomic_bool>(false);
     transferCancelFlags_[jobId] = cancel;
     transferSpecs_[jobId] =
         TransferJobSpec{false, false, remotePath, remoteName, localPath, expectedBytes};
-    transferPanel_->addJob(remoteName, TransferQueuePanel::Direction::Download, expectedBytes);
+
+    if (loadTransferMode(profileStore_.get()) == TransferMode::Scp) {
+        runScpJob(jobId, false, false, localPath, remotePath, remoteName, expectedBytes, cancel);
+        return;
+    }
 
     auto lastPostMs = std::make_shared<std::atomic<int64_t>>(0);
     auto progressFn = [this, jobId, lastPostMs](std::uint64_t transferred, std::uint64_t) {
@@ -1555,13 +1726,17 @@ void MainWindow::startDownloadDirectory(const std::string& remotePath, const QSt
     if (!isConnected()) {
         return;
     }
-    const int jobId = nextTransferJobId_++;
+    const int jobId = transferPanel_->addJob(remoteName + QStringLiteral("（目录）"),
+                                             TransferQueuePanel::Direction::Download, 0);
     auto cancel = std::make_shared<std::atomic_bool>(false);
     transferCancelFlags_[jobId] = cancel;
     transferSpecs_[jobId] =
         TransferJobSpec{false, true, remotePath, remoteName, localDir, 0};
-    transferPanel_->addJob(remoteName + QStringLiteral("（目录）"),
-                           TransferQueuePanel::Direction::Download, 0);
+
+    if (loadTransferMode(profileStore_.get()) == TransferMode::Scp) {
+        runScpJob(jobId, false, true, localDir, remotePath, remoteName, 0, cancel);
+        return;
+    }
 
     auto lastPostMs = std::make_shared<std::atomic<int64_t>>(0);
     auto progressFn = [this, jobId, lastPostMs](std::uint64_t transferred, std::uint64_t) {
@@ -1878,11 +2053,14 @@ void MainWindow::toggleSiteSidebar(bool visible) {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
-    if (previewPanel_ != nullptr && !previewPanel_->confirmDiscardIfDirty(this)) {
+    if (previewPanel_ != nullptr && !previewPanel_->confirmDiscardAllIfDirty(this)) {
         event->ignore();
         return;
     }
     saveWorkspaceFolders();
+    if (tunnelManager_ != nullptr) {
+        tunnelManager_->stopAll();
+    }
     QMainWindow::closeEvent(event);
 }
 
@@ -1911,6 +2089,10 @@ void MainWindow::onTransferCancelRequested(int jobId) {
     const auto it = transferCancelFlags_.find(jobId);
     if (it != transferCancelFlags_.end() && it->second != nullptr) {
         it->second->store(true, std::memory_order_release);  // 块边界生效
+    }
+    const auto pit = activeScpProcesses_.find(jobId);
+    if (pit != activeScpProcesses_.end() && pit->second) {
+        pit->second->kill();
     }
 }
 
@@ -2595,22 +2777,25 @@ void MainWindow::openSelectedRemoteInEditor() {
     openRemoteFileInEditor(remotePath, displayName, sz, mode);
 }
 
-void MainWindow::openLocalFileInEditor(const QString& localPath) {
+void MainWindow::openLocalFileInEditor(const QString& localPath, bool forceReload) {
     if (previewPanel_ == nullptr || localPath.isEmpty()) {
-        return;
-    }
-    if (!previewPanel_->confirmDiscardIfDirty(this)) {
         return;
     }
     const QFileInfo fi(localPath);
     if (!fi.exists() || !fi.isFile()) {
         return;
     }
-    ++previewLoadGen_;
     PreviewTarget target;
     target.source = PreviewSource::Local;
     target.displayPath = QDir::toNativeSeparators(fi.absoluteFilePath());
     target.localPath = fi.absoluteFilePath();
+
+    const std::uint64_t existingTab = previewPanel_->findTabForTarget(target);
+    if (existingTab != 0 && !forceReload) {
+        previewPanel_->activateTab(existingTab);
+        statusBar()->showMessage(tr("已切换至标签：%1").arg(fi.fileName()), 2500);
+        return;
+    }
 
     const bool isImg = PreviewEditorPanel::isImageFileName(fi.fileName());
     const std::uint64_t limit =
@@ -2622,7 +2807,7 @@ void MainWindow::openLocalFileInEditor(const QString& localPath) {
                 .arg(RemoteFsModel::formatSize(fileSize),
                      isImg ? tr("图片预览") : tr("文本编辑"),
                      RemoteFsModel::formatSize(limit));
-        previewPanel_->showMessage(msg, target);
+        previewPanel_->showMessageInTab(existingTab, msg, target);
         statusBar()->showMessage(msg, 6000);
         return;
     }
@@ -2630,7 +2815,7 @@ void MainWindow::openLocalFileInEditor(const QString& localPath) {
     QFile f(fi.absoluteFilePath());
     if (!f.open(QIODevice::ReadOnly)) {
         const QString msg = tr("无法打开本地文件：%1").arg(f.errorString());
-        previewPanel_->showMessage(msg, target);
+        previewPanel_->showMessageInTab(existingTab, msg, target);
         statusBar()->showMessage(msg, 6000);
         return;
     }
@@ -2638,8 +2823,8 @@ void MainWindow::openLocalFileInEditor(const QString& localPath) {
     f.close();
 
     QString err;
-    const bool ok = isImg ? previewPanel_->openImage(target, bytes, err)
-                          : previewPanel_->openText(target, bytes, err);
+    const bool ok = isImg ? previewPanel_->openImageInTab(existingTab, target, bytes, err)
+                          : previewPanel_->openTextInTab(existingTab, target, bytes, err);
     if (!ok) {
         statusBar()->showMessage(err, 6000);
         return;
@@ -2650,11 +2835,9 @@ void MainWindow::openLocalFileInEditor(const QString& localPath) {
 void MainWindow::openRemoteFileInEditor(const std::string& remotePath,
                                         const QString& displayName,
                                         std::uint64_t expectedBytes,
-                                        std::uint32_t remoteMode) {
+                                        std::uint32_t remoteMode,
+                                        bool forceReload) {
     if (!isConnected() || previewPanel_ == nullptr || remotePath.empty()) {
-        return;
-    }
-    if (!previewPanel_->confirmDiscardIfDirty(this)) {
         return;
     }
 
@@ -2667,19 +2850,25 @@ void MainWindow::openRemoteFileInEditor(const std::string& remotePath,
     target.remotePath = remotePath;
     target.remoteMode = (remoteMode & 07777u) != 0 ? (remoteMode & 07777u) : 0644u;
 
+    const std::uint64_t existingTab = previewPanel_->findTabForTarget(target);
+    if (existingTab != 0 && !forceReload) {
+        previewPanel_->activateTab(existingTab);
+        statusBar()->showMessage(tr("已切换至标签：%1").arg(displayName), 2500);
+        return;
+    }
+
     if (expectedBytes > limit) {
         const QString msg =
             tr("远端文件过大（%1），超出%2上限（%3）。")
                 .arg(RemoteFsModel::formatSize(expectedBytes),
                      isImg ? tr("图片预览") : tr("文本编辑"),
                      RemoteFsModel::formatSize(limit));
-        previewPanel_->showMessage(msg, target);
+        previewPanel_->showMessageInTab(existingTab, msg, target);
         statusBar()->showMessage(msg, 6000);
         return;
     }
 
-    const std::uint64_t gen = ++previewLoadGen_;
-    previewPanel_->showLoading(target.displayPath);
+    const std::uint64_t tabId = previewPanel_->showLoadingTab(target);
     statusBar()->showMessage(tr("正在读取远端文件：%1 ...").arg(target.displayPath));
 
     auto dataHolder = std::make_shared<std::string>();
@@ -2768,9 +2957,9 @@ void MainWindow::openRemoteFileInEditor(const std::string& remotePath,
             });
             return TaskStatus::success();
         },
-        [this, gen, target, isImg, limit, dataHolder, errHolder, tooLargeHolder, modeHolder](
+        [this, tabId, target, isImg, limit, dataHolder, errHolder, tooLargeHolder, modeHolder](
             TaskStatus st) mutable {
-            if (gen != previewLoadGen_ || controller_->state() != ConnState::Connected) {
+            if (controller_->state() != ConnState::Connected) {
                 return;
             }
             if (*tooLargeHolder) {
@@ -2778,7 +2967,7 @@ void MainWindow::openRemoteFileInEditor(const std::string& remotePath,
                     tr("远端文件超出%1上限（%2）。")
                         .arg(isImg ? tr("图片预览") : tr("文本编辑"),
                              RemoteFsModel::formatSize(limit));
-                previewPanel_->showMessage(msg, target);
+                previewPanel_->showMessageInTab(tabId, msg, target);
                 statusBar()->showMessage(msg, 6000);
                 return;
             }
@@ -2786,7 +2975,7 @@ void MainWindow::openRemoteFileInEditor(const std::string& remotePath,
                 const QString err = QString::fromStdString(
                     errHolder->empty() ? st.message : *errHolder);
                 const QString msg = tr("读取远端文件失败：%1").arg(err);
-                previewPanel_->showMessage(msg, target);
+                previewPanel_->showMessageInTab(tabId, msg, target);
                 statusBar()->showMessage(msg, 8000);
                 return;
             }
@@ -2794,8 +2983,8 @@ void MainWindow::openRemoteFileInEditor(const std::string& remotePath,
             const QByteArray bytes(dataHolder->data(),
                                    static_cast<qsizetype>(dataHolder->size()));
             QString err;
-            const bool ok = isImg ? previewPanel_->openImage(target, bytes, err)
-                                  : previewPanel_->openText(target, bytes, err);
+            const bool ok = isImg ? previewPanel_->openImageInTab(tabId, target, bytes, err)
+                                  : previewPanel_->openTextInTab(tabId, target, bytes, err);
             if (!ok) {
                 statusBar()->showMessage(err, 6000);
                 return;
@@ -2808,6 +2997,7 @@ void MainWindow::saveCurrentEditorFile() {
     if (previewPanel_ == nullptr || !previewPanel_->isTextEditable()) {
         return;
     }
+    const std::uint64_t tabId = previewPanel_->activeTabId();
     const PreviewTarget target = previewPanel_->currentTarget();
     const QByteArray payload = previewPanel_->encodedTextBytes();
 
@@ -2823,7 +3013,7 @@ void MainWindow::saveCurrentEditorFile() {
                                  tr("写入本地文件失败：%1").arg(out.errorString()));
             return;
         }
-        previewPanel_->markSaved();
+        previewPanel_->markTabSaved(tabId);
         if (localPanel_ != nullptr) {
             const QString fileDir = QDir::cleanPath(QFileInfo(target.localPath).absolutePath());
             if (QDir::cleanPath(localPanel_->currentPath()).compare(fileDir, Qt::CaseInsensitive) == 0) {
@@ -2851,7 +3041,7 @@ void MainWindow::saveCurrentEditorFile() {
                 }
                 return TaskStatus::success();
             },
-            [this, target](TaskStatus st) {
+            [this, tabId, target](TaskStatus st) {
                 if (controller_->state() != ConnState::Connected) {
                     return;
                 }
@@ -2863,10 +3053,7 @@ void MainWindow::saveCurrentEditorFile() {
                                          tr("保存远端文件失败：\n%1").arg(err));
                     return;
                 }
-                const PreviewTarget cur = previewPanel_->currentTarget();
-                if (cur.source == PreviewSource::Remote && cur.remotePath == target.remotePath) {
-                    previewPanel_->markSaved();
-                }
+                previewPanel_->markTabSaved(tabId);
                 statusBar()->showMessage(tr("已保存远端文件：%1").arg(target.displayPath), 5000);
                 if (model_->currentPathRaw() == core::sftp::parentPathOf(target.remotePath)) {
                     refreshCurrent();
@@ -2884,10 +3071,10 @@ void MainWindow::reloadCurrentEditorFile() {
         return;
     }
     if (target.source == PreviewSource::Local) {
-        openLocalFileInEditor(target.localPath);
+        openLocalFileInEditor(target.localPath, true);
     } else if (target.source == PreviewSource::Remote) {
         const QString name = QFileInfo(target.displayPath).fileName();
-        openRemoteFileInEditor(target.remotePath, name, 0, target.remoteMode);
+        openRemoteFileInEditor(target.remotePath, name, 0, target.remoteMode, true);
     }
 }
 
@@ -3039,8 +3226,24 @@ void MainWindow::openRemoteTerminal() {
 
 void MainWindow::openSettingsDialog() {
     const TerminalSettings current = loadTerminalSettings(profileStore_.get());
-    SettingsDialog dialog(current, controller_->connectedParams(), this);
+    const TransferMode currentMode = loadTransferMode(profileStore_.get());
+    const ThemeSettings currentTheme = loadThemeSettings(profileStore_.get());
+    SettingsDialog dialog(current, currentMode, currentTheme, controller_->connectedParams(), this);
+    connect(&dialog, &SettingsDialog::applyRequested, this,
+            [this](const TerminalSettings& term, TransferMode mode, const ThemeSettings& theme) {
+                QString err;
+                if (saveTerminalSettings(profileStore_.get(), term, err) &&
+                    saveTransferMode(profileStore_.get(), mode, err) &&
+                    saveThemeSettings(profileStore_.get(), theme, err)) {
+                    applyGlobalTheme(theme);
+                    statusBar()->showMessage(tr("设置已应用"), 3000);
+                } else {
+                    QMessageBox::warning(this, tr("保存设置失败"), err);
+                }
+            });
     if (dialog.exec() != QDialog::Accepted) {
+        // 若用户点过「应用」后点取消，保持已保存状态
+        applyGlobalTheme(loadThemeSettings(profileStore_.get()));
         return;
     }
     QString err;
@@ -3048,8 +3251,53 @@ void MainWindow::openSettingsDialog() {
         QMessageBox::warning(this, tr("保存设置失败"), err);
         return;
     }
+    if (!saveTransferMode(profileStore_.get(), dialog.transferMode(), err)) {
+        QMessageBox::warning(this, tr("保存设置失败"), err);
+        return;
+    }
+    if (!saveThemeSettings(profileStore_.get(), dialog.themeSettings(), err)) {
+        QMessageBox::warning(this, tr("保存设置失败"), err);
+        return;
+    }
+    applyGlobalTheme(dialog.themeSettings());
     statusBar()->showMessage(
-        tr("已保存终端设置：%1").arg(terminalPresetDisplayName(dialog.settings().preset)), 4000);
+        tr("已保存设置：%1 · 传输：%2 · 主题：%3")
+            .arg(terminalPresetDisplayName(dialog.settings().preset),
+                 transferModeDisplayName(dialog.transferMode()),
+                 themePresetDisplayName(dialog.themeSettings().preset)),
+        4000);
+}
+
+void MainWindow::openTunnelDialog() {
+    TunnelDialog dlg(profileStore_.get(), tunnelManager_, this);
+    dlg.exec();
+}
+
+void MainWindow::applyGlobalTheme(const ThemeSettings& theme) {
+    if (auto* app = qobject_cast<QApplication*>(QApplication::instance())) {
+        applyAppTheme(*app, theme);
+    }
+    setWindowOpacity(std::clamp(theme.windowOpacity, 40, 100) / 100.0);
+
+    const QColor surfBg(theme.surfaceBg);
+    if (siteSidebar_ != nullptr) {
+        siteSidebar_->setBackgroundTheme(surfBg, theme.sidebarBgImage, theme.sidebarBgOpacity);
+    }
+    if (localPanel_ != nullptr) {
+        localPanel_->setBackgroundTheme(surfBg, theme.sidebarBgImage, theme.sidebarBgOpacity);
+    }
+    if (remotePanel_ != nullptr) {
+        remotePanel_->setBackground(surfBg, theme.sidebarBgImage, theme.sidebarBgOpacity);
+        const bool hasImg = remotePanel_->hasBackgroundImage();
+        if (view_ != nullptr) {
+            view_->setStyleSheet(hasImg ? QStringLiteral("QTreeView { background: transparent; }")
+                                        : QString());
+            view_->viewport()->setAutoFillBackground(!hasImg);
+        }
+    }
+    if (previewPanel_ != nullptr) {
+        previewPanel_->applyThemeSettings(theme);
+    }
 }
 
 void MainWindow::finishOperation(const TaskStatus& st, const QString& actionText) {

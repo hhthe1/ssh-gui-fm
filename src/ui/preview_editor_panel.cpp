@@ -1,46 +1,48 @@
 #include "ui/preview_editor_panel.hpp"
 #include "ui/code_editor.hpp"
 #include "ui/icon_theme.hpp"
+#include "ui/theme.hpp"
 #include "ui/syntax_highlighter.hpp"
 
 #include <QApplication>
 #include <QBuffer>
+#include <QEvent>
 #include <QFileInfo>
 #include <QFont>
 #include <QFrame>
-#include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QImageReader>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPixmap>
 #include <QPlainTextEdit>
-#include <QPropertyAnimation>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QShortcut>
 #include <QStackedWidget>
+#include <QTabBar>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextEdit>
-#include <QTextOption>
 #include <QToolButton>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 
 namespace sshfm::ui {
 
 namespace {
 
-constexpr int kPageEmpty = 0;
-constexpr int kPageMessage = 1;
-constexpr int kPageText = 2;
-constexpr int kPageImage = 3;
+constexpr int kTabPageMessage = 0;
+constexpr int kTabPageText = 1;
+constexpr int kTabPageImage = 2;
 
 QPixmap makeCheckerboardTile() {
     QPixmap pm(16, 16);
@@ -50,6 +52,11 @@ QPixmap makeCheckerboardTile() {
     p.fillRect(0, 0, 8, 8, grey);
     p.fillRect(8, 8, 8, 8, grey);
     return pm;
+}
+
+QString tabShortName(const PreviewTarget& target) {
+    const QString base = QFileInfo(target.displayPath).fileName();
+    return base.isEmpty() ? target.displayPath : base;
 }
 
 } // namespace
@@ -62,14 +69,31 @@ PreviewEditorPanel::PreviewEditorPanel(QWidget* parent) : QWidget(parent) {
     updateStatusBar(1, 1, 0);
 }
 
-QPlainTextEdit* PreviewEditorPanel::textEditForTest() const noexcept {
-    return textEdit_;
-}
-
 void PreviewEditorPanel::setupUi() {
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
+
+    // ---- 顶部 VS Code 风格标签栏 ----
+    tabBar_ = new QTabBar(this);
+    tabBar_->setObjectName(QStringLiteral("EditorTabBar"));
+    tabBar_->setTabsClosable(true);
+    tabBar_->setMovable(true);
+    tabBar_->setExpanding(false);
+    tabBar_->setDocumentMode(true);
+    tabBar_->setUsesScrollButtons(true);
+    tabBar_->setElideMode(Qt::ElideMiddle);
+    tabBar_->setIconSize(QSize(14, 14));
+    tabBar_->setContextMenuPolicy(Qt::CustomContextMenu);
+    tabBar_->installEventFilter(this);
+    tabBar_->setVisible(false);
+    root->addWidget(tabBar_);
+
+    tabDivider_ = new QFrame(this);
+    tabDivider_->setFixedHeight(1);
+    tabDivider_->setFrameShape(QFrame::NoFrame);
+    tabDivider_->setVisible(false);
+    root->addWidget(tabDivider_);
 
     // ---- 头部栏 ----
     headerWidget_ = new QWidget(this);
@@ -80,7 +104,6 @@ void PreviewEditorPanel::setupUi() {
 
     fileIconLabel_ = new QLabel(headerWidget_);
     fileIconLabel_->setFixedSize(18, 18);
-    fileIconLabel_->setScaledContents(false);
     fileIconLabel_->setAlignment(Qt::AlignCenter);
     fileIconLabel_->setVisible(false);
     hbox->addWidget(fileIconLabel_);
@@ -117,7 +140,7 @@ void PreviewEditorPanel::setupUi() {
     btnFind_ = new QToolButton(headerWidget_);
     btnFind_->setIcon(appIcon(QStringLiteral("search")));
     btnFind_->setIconSize(QSize(15, 15));
-    btnFind_->setToolTip(tr("在文本中查找 (Ctrl+F)"));
+    btnFind_->setToolTip(tr("在当前标签中查找 (Ctrl+F)"));
     hbox->addWidget(btnFind_);
 
     btnTheme_ = new QToolButton(headerWidget_);
@@ -166,12 +189,11 @@ void PreviewEditorPanel::setupUi() {
     btnClose_->setIcon(appIcon(QStringLiteral("close")));
     btnClose_->setIconSize(QSize(14, 14));
     btnClose_->setFlat(true);
-    btnClose_->setToolTip(tr("关闭当前文件"));
+    btnClose_->setToolTip(tr("关闭当前标签 (Ctrl+W)"));
     hbox->addWidget(btnClose_);
 
     root->addWidget(headerWidget_);
 
-    // 分隔线
     headerDivider_ = new QFrame(this);
     headerDivider_->setFixedHeight(1);
     headerDivider_->setFrameShape(QFrame::NoFrame);
@@ -220,7 +242,6 @@ void PreviewEditorPanel::setupUi() {
     // ---- 内容堆栈 ----
     stack_ = new QStackedWidget(this);
 
-    // 0: 美观空状态页
     emptyPage_ = new QWidget(stack_);
     auto* ebox = new QVBoxLayout(emptyPage_);
     ebox->setAlignment(Qt::AlignCenter);
@@ -229,7 +250,7 @@ void PreviewEditorPanel::setupUi() {
     emptyIconLabel_->setPixmap(appIcon(QStringLiteral("file-code")).pixmap(48, 48));
     emptyIconLabel_->setAlignment(Qt::AlignCenter);
     ebox->addWidget(emptyIconLabel_);
-    emptyTitleLabel_ = new QLabel(tr("选择左侧文件即可开始编辑或预览"), emptyPage_);
+    emptyTitleLabel_ = new QLabel(tr("选择左侧文件即可在多标签页中编辑或预览"), emptyPage_);
     QFont ef = emptyTitleLabel_->font();
     ef.setPointSize(11);
     ef.setWeight(QFont::DemiBold);
@@ -238,42 +259,16 @@ void PreviewEditorPanel::setupUi() {
     ebox->addWidget(emptyTitleLabel_);
     emptyHintsLabel_ = new QLabel(
         tr("支持 C/C++、Java、Python、JS/TS、Go、Rust、Shell、JSON、YAML、Markdown 等 20+ 语言语法高亮与彩虹括号\n"
-           "Ctrl+S 保存  ·  Ctrl+F 查找  ·  Tab / Shift+Tab 缩进  ·  右上角可切换浅色 / 深色主题"),
+           "Ctrl+S 保存  ·  Ctrl+F 查找  ·  Ctrl+W 关闭标签  ·  Ctrl+Tab 切换标签  ·  右上角切换深色 / 浅色主题"),
         emptyPage_);
     emptyHintsLabel_->setAlignment(Qt::AlignCenter);
     emptyHintsLabel_->setWordWrap(true);
     ebox->addWidget(emptyHintsLabel_);
     stack_->addWidget(emptyPage_);
 
-    // 1: 提示 / 加载 / 错误页
-    messageLabel_ = new QLabel(stack_);
-    messageLabel_->setAlignment(Qt::AlignCenter);
-    messageLabel_->setWordWrap(true);
-    messageLabel_->setStyleSheet(QStringLiteral("color: #64748B; padding: 24px;"));
-    stack_->addWidget(messageLabel_);
-
-    // 2: 增强型代码编辑器
-    textEdit_ = new CodeEditor(stack_);
-    stack_->addWidget(textEdit_);
-
-    // 3: 图片预览（透明棋盘格衬底）
-    imageScroll_ = new QScrollArea(stack_);
-    imageScroll_->setAlignment(Qt::AlignCenter);
-    QPalette imgPal = imageScroll_->viewport()->palette();
-    imgPal.setBrush(QPalette::Window, QBrush(makeCheckerboardTile()));
-    imageScroll_->setBackgroundRole(QPalette::Window);
-    imageScroll_->setStyleSheet(QStringLiteral("QScrollArea { border: none; background: #F1F5F9; }"));
-    imageLabel_ = new QLabel(imageScroll_);
-    imageLabel_->setAlignment(Qt::AlignCenter);
-    imageLabel_->setAutoFillBackground(true);
-    imageLabel_->setPalette(imgPal);
-    imageScroll_->setWidget(imageLabel_);
-    imageScroll_->setWidgetResizable(false);
-    stack_->addWidget(imageScroll_);
-
     root->addWidget(stack_, 1);
 
-    // ---- VS Code 风格编辑器底部状态栏 ----
+    // ---- VS Code 风格底部状态栏 ----
     editorStatusBar_ = new QWidget(this);
     editorStatusBar_->setFixedHeight(24);
     auto* sbox = new QHBoxLayout(editorStatusBar_);
@@ -302,60 +297,70 @@ void PreviewEditorPanel::setupUi() {
     root->addWidget(editorStatusBar_);
 
     // ---- 信号 ----
-    connect(textEdit_, &QPlainTextEdit::modificationChanged, this, [this](bool) {
-        updateHeader();
-        emit stateChanged();
+    connect(tabBar_, &QTabBar::currentChanged, this, &PreviewEditorPanel::switchToTabIndex);
+    connect(tabBar_, &QTabBar::tabCloseRequested, this, [this](int idx) {
+        if (idx >= 0 && idx < static_cast<int>(tabs_.size())) {
+            closeTab(tabs_[static_cast<std::size_t>(idx)]->id, true);
+        }
     });
-    connect(textEdit_, &CodeEditor::cursorPositionInfoChanged, this,
-            [this](int line, int col, int sel) { updateStatusBar(line, col, sel); });
-    connect(textEdit_, &QPlainTextEdit::blockCountChanged, this, [this](int) {
-        const QTextCursor c = textEdit_->textCursor();
-        updateStatusBar(c.blockNumber() + 1, c.positionInBlock() + 1,
-                        std::abs(c.selectionEnd() - c.selectionStart()));
-    });
+    connect(tabBar_, &QTabBar::tabMoved, this, &PreviewEditorPanel::syncTabOrderFromBar);
+    connect(tabBar_, &QTabBar::customContextMenuRequested, this,
+            &PreviewEditorPanel::showTabContextMenu);
+
     connect(btnWrap_, &QToolButton::toggled, this, [this](bool on) {
-        textEdit_->setLineWrapMode(on ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
+        if (TabEntry* tab = activeTab()) {
+            tab->textEdit->setLineWrapMode(on ? QPlainTextEdit::WidgetWidth
+                                              : QPlainTextEdit::NoWrap);
+        }
     });
     connect(btnTheme_, &QToolButton::toggled, this, [this](bool dark) {
         setDarkTheme(dark);
         emit themeChanged(dark);
     });
     connect(btnFit_, &QToolButton::toggled, this, [this](bool on) {
-        fitToWindow_ = on;
-        if (on) {
-            zoomFactor_ = 1.0;
+        if (TabEntry* tab = activeTab()) {
+            tab->fitToWindow = on;
+            if (on) {
+                tab->zoomFactor = 1.0;
+            }
+            updateImageDisplay(tab);
         }
-        updateImageDisplay();
     });
     connect(btnZoomOut_, &QToolButton::clicked, this, [this] {
-        fitToWindow_ = false;
-        btnFit_->setChecked(false);
-        zoomFactor_ = std::max(0.1, zoomFactor_ * 0.8);
-        updateImageDisplay();
+        if (TabEntry* tab = activeTab()) {
+            tab->fitToWindow = false;
+            btnFit_->setChecked(false);
+            tab->zoomFactor = std::max(0.1, tab->zoomFactor * 0.8);
+            updateImageDisplay(tab);
+        }
     });
     connect(btnZoomIn_, &QToolButton::clicked, this, [this] {
-        fitToWindow_ = false;
-        btnFit_->setChecked(false);
-        zoomFactor_ = std::min(8.0, zoomFactor_ * 1.25);
-        updateImageDisplay();
+        if (TabEntry* tab = activeTab()) {
+            tab->fitToWindow = false;
+            btnFit_->setChecked(false);
+            tab->zoomFactor = std::min(8.0, tab->zoomFactor * 1.25);
+            updateImageDisplay(tab);
+        }
     });
     connect(btnZoom100_, &QToolButton::clicked, this, [this] {
-        fitToWindow_ = false;
-        btnFit_->setChecked(false);
-        zoomFactor_ = 1.0;
-        updateImageDisplay();
+        if (TabEntry* tab = activeTab()) {
+            tab->fitToWindow = false;
+            btnFit_->setChecked(false);
+            tab->zoomFactor = 1.0;
+            updateImageDisplay(tab);
+        }
     });
     connect(btnSave_, &QPushButton::clicked, this, &PreviewEditorPanel::saveRequested);
     connect(btnReload_, &QPushButton::clicked, this, &PreviewEditorPanel::reloadRequested);
     connect(btnClose_, &QPushButton::clicked, this, [this] {
-        if (confirmDiscardIfDirty(this)) {
-            clear();
+        if (TabEntry* tab = activeTab()) {
+            closeTab(tab->id, true);
         }
     });
 
-    // 面板内局部 Ctrl+S / Ctrl+F / Esc
-    auto* saveSc = new QShortcut(QKeySequence::Save, textEdit_);
-    saveSc->setContext(Qt::WidgetShortcut);
+    // 快捷键（作用域为本面板及其子控件）
+    auto* saveSc = new QShortcut(QKeySequence::Save, this);
+    saveSc->setContext(Qt::WidgetWithChildrenShortcut);
     connect(saveSc, &QShortcut::activated, this, [this] {
         if (isTextEditable()) {
             emit saveRequested();
@@ -368,97 +373,627 @@ void PreviewEditorPanel::setupUi() {
             toggleFindBar(true);
         }
     });
+    auto* closeTabSc = new QShortcut(QKeySequence(QStringLiteral("Ctrl+W")), this);
+    closeTabSc->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(closeTabSc, &QShortcut::activated, this, [this] {
+        if (TabEntry* tab = activeTab()) {
+            closeTab(tab->id, true);
+        }
+    });
+    auto* nextTabSc = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Tab")), this);
+    nextTabSc->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(nextTabSc, &QShortcut::activated, this, [this] { cycleTab(1); });
+    auto* prevTabSc = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+Tab")), this);
+    prevTabSc->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(prevTabSc, &QShortcut::activated, this, [this] { cycleTab(-1); });
+
     auto* escSc = new QShortcut(QKeySequence(Qt::Key_Escape), findBar_);
     escSc->setContext(Qt::WidgetWithChildrenShortcut);
     connect(escSc, &QShortcut::activated, this, [this] { toggleFindBar(false); });
-    auto* prevSc = new QShortcut(QKeySequence(QStringLiteral("Shift+Return")), findEdit_);
-    prevSc->setContext(Qt::WidgetShortcut);
-    connect(prevSc, &QShortcut::activated, this, [this] { findNext(false); });
+    auto* prevFindSc = new QShortcut(QKeySequence(QStringLiteral("Shift+Return")), findEdit_);
+    prevFindSc->setContext(Qt::WidgetShortcut);
+    connect(prevFindSc, &QShortcut::activated, this, [this] { findNext(false); });
 
     connect(btnFind_, &QToolButton::clicked, this, [this] {
         toggleFindBar(!findBar_->isVisible());
     });
-    connect(findEdit_, &QLineEdit::textChanged, this, [this] {
-        updateFindHighlights(true);
-    });
+    connect(findEdit_, &QLineEdit::textChanged, this, [this] { updateFindHighlights(true); });
     connect(findEdit_, &QLineEdit::returnPressed, this, [this] { findNext(true); });
-    connect(btnFindCase_, &QToolButton::toggled, this, [this] {
-        updateFindHighlights(true);
-    });
+    connect(btnFindCase_, &QToolButton::toggled, this, [this] { updateFindHighlights(true); });
     connect(btnFindPrev_, &QToolButton::clicked, this, [this] { findNext(false); });
     connect(btnFindNext_, &QToolButton::clicked, this, [this] { findNext(true); });
     connect(btnFindClose_, &QToolButton::clicked, this, [this] { toggleFindBar(false); });
 }
 
-void PreviewEditorPanel::setDarkTheme(bool dark) {
-    darkTheme_ = dark;
-    btnTheme_->blockSignals(true);
-    btnTheme_->setChecked(dark);
-    btnTheme_->setIcon(appIcon(dark ? QStringLiteral("sun") : QStringLiteral("moon")));
-    btnTheme_->setToolTip(dark ? tr("切换为浅色主题") : tr("切换为深色主题"));
-    btnTheme_->blockSignals(false);
-    textEdit_->setDarkTheme(dark);
-    updateChromeTheme();
-    if (findBar_->isVisible() && !findEdit_->text().isEmpty()) {
-        updateFindHighlights(false);
+bool PreviewEditorPanel::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == tabBar_ && event->type() == QEvent::MouseButtonRelease) {
+        auto* me = static_cast<QMouseEvent*>(event);
+        if (me->button() == Qt::MiddleButton) {
+            const int idx = tabBar_->tabAt(me->pos());
+            if (idx >= 0 && idx < static_cast<int>(tabs_.size())) {
+                closeTab(tabs_[static_cast<std::size_t>(idx)]->id, true);
+                return true;
+            }
+        }
     }
+    return QWidget::eventFilter(watched, event);
 }
 
-void PreviewEditorPanel::updateChromeTheme() {
-    if (darkTheme_) {
-        headerWidget_->setStyleSheet(QStringLiteral("QWidget { background: #191C24; }"));
-        headerDivider_->setStyleSheet(QStringLiteral("background: #2A2F3A;"));
-        pathLabel_->setStyleSheet(QStringLiteral("color: #E2E8F0;"));
-        dirtyLabel_->setStyleSheet(QStringLiteral("color: #FBBF24; font-weight: bold;"));
-        metaLabel_->setStyleSheet(QStringLiteral("color: #94A3B8;"));
-        findBar_->setStyleSheet(QStringLiteral(
-            "QWidget { background: #21252F; border-bottom: 1px solid #2A2F3A; }"));
-        findCountLabel_->setStyleSheet(QStringLiteral("color: #94A3B8; border: none;"));
-        editorStatusBar_->setStyleSheet(QStringLiteral(
-            "QWidget { background: #151820; border-top: 1px solid #2A2F3A; color: #94A3B8; font-size: 8.5pt; }"));
-        statusLangBadge_->setStyleSheet(QStringLiteral(
-            "background: #263147; color: #93C5FD; border-radius: 3px; padding: 1px 6px; font-weight: 600; border: none;"));
-        emptyPage_->setStyleSheet(QStringLiteral("QWidget { background: #1E222A; }"));
-        emptyTitleLabel_->setStyleSheet(QStringLiteral("color: #E2E8F0;"));
-        emptyHintsLabel_->setStyleSheet(QStringLiteral("color: #6B7280; line-height: 1.6;"));
-        messageLabel_->setStyleSheet(QStringLiteral("background: #1E222A; color: #94A3B8; padding: 24px;"));
+// ============================================================================
+// 标签管理
+// ============================================================================
+
+PreviewEditorPanel::TabEntry* PreviewEditorPanel::activeTab() const noexcept {
+    const int idx = tabBar_->currentIndex();
+    if (idx < 0 || idx >= static_cast<int>(tabs_.size())) {
+        return nullptr;
+    }
+    return tabs_[static_cast<std::size_t>(idx)].get();
+}
+
+PreviewEditorPanel::TabEntry* PreviewEditorPanel::findTab(std::uint64_t tabId) const noexcept {
+    for (const auto& t : tabs_) {
+        if (t->id == tabId) {
+            return t.get();
+        }
+    }
+    return nullptr;
+}
+
+int PreviewEditorPanel::tabIndexById(std::uint64_t tabId) const noexcept {
+    for (int i = 0; i < static_cast<int>(tabs_.size()); ++i) {
+        if (tabs_[static_cast<std::size_t>(i)]->id == tabId) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+bool PreviewEditorPanel::targetsMatch(const PreviewTarget& a, const PreviewTarget& b) {
+    if (a.source == PreviewSource::None || a.source != b.source) {
+        return false;
+    }
+    if (a.source == PreviewSource::Local) {
+        return !a.localPath.isEmpty() &&
+               a.localPath.compare(b.localPath, Qt::CaseInsensitive) == 0;
+    }
+    return !a.remotePath.empty() && a.remotePath == b.remotePath;
+}
+
+std::uint64_t PreviewEditorPanel::activeTabId() const noexcept {
+    const TabEntry* t = activeTab();
+    return t ? t->id : 0;
+}
+
+std::uint64_t PreviewEditorPanel::findTabForTarget(const PreviewTarget& target) const {
+    for (const auto& t : tabs_) {
+        if (targetsMatch(t->target, target)) {
+            return t->id;
+        }
+    }
+    return 0;
+}
+
+bool PreviewEditorPanel::activateTab(std::uint64_t tabId) {
+    const int idx = tabIndexById(tabId);
+    if (idx < 0) {
+        return false;
+    }
+    tabBar_->setCurrentIndex(idx);
+    return true;
+}
+
+PreviewEditorPanel::TabEntry* PreviewEditorPanel::createTab(const PreviewTarget& target) {
+    auto tab = std::make_unique<TabEntry>();
+    tab->id = nextTabId_++;
+    tab->target = target;
+
+    tab->page = new QStackedWidget(stack_);
+
+    tab->messageLabel = new QLabel(tab->page);
+    tab->messageLabel->setAlignment(Qt::AlignCenter);
+    tab->messageLabel->setWordWrap(true);
+    tab->messageLabel->setStyleSheet(
+        darkTheme_ ? QStringLiteral("background: #1E222A; color: #94A3B8; padding: 24px;")
+                   : QStringLiteral("background: #FFFFFF; color: #64748B; padding: 24px;"));
+    tab->page->addWidget(tab->messageLabel);
+
+    tab->textEdit = new CodeEditor(tab->page);
+    tab->textEdit->setDarkTheme(darkTheme_);
+    tab->textEdit->setCustomSurfaceColors(customSurface_, customText_, customAccent_);
+    tab->textEdit->setBackgroundImage(editorBgImage_, editorBgOpacity_);
+    tab->page->addWidget(tab->textEdit);
+
+    tab->imageScroll = new QScrollArea(tab->page);
+    tab->imageScroll->setAlignment(Qt::AlignCenter);
+    QPalette imgPal = tab->imageScroll->viewport()->palette();
+    imgPal.setBrush(QPalette::Window, QBrush(makeCheckerboardTile()));
+    tab->imageScroll->setBackgroundRole(QPalette::Window);
+    tab->imageScroll->setStyleSheet(
+        QStringLiteral("QScrollArea { border: none; background: #F1F5F9; }"));
+    tab->imageLabel = new QLabel(tab->imageScroll);
+    tab->imageLabel->setAlignment(Qt::AlignCenter);
+    tab->imageLabel->setAutoFillBackground(true);
+    tab->imageLabel->setPalette(imgPal);
+    tab->imageScroll->setWidget(tab->imageLabel);
+    tab->imageScroll->setWidgetResizable(false);
+    tab->page->addWidget(tab->imageScroll);
+
+    TabEntry* raw = tab.get();
+    const std::uint64_t id = tab->id;
+    connect(tab->textEdit, &QPlainTextEdit::modificationChanged, this, [this, id](bool) {
+        if (TabEntry* t = findTab(id)) {
+            syncTabLabel(*t);
+            if (t == activeTab()) {
+                updateHeader();
+                emit stateChanged();
+            }
+        }
+    });
+    connect(tab->textEdit, &CodeEditor::cursorPositionInfoChanged, this,
+            [this, id](int line, int col, int sel) {
+                if (const TabEntry* t = activeTab(); t && t->id == id) {
+                    updateStatusBar(line, col, sel);
+                }
+            });
+    connect(tab->textEdit, &QPlainTextEdit::blockCountChanged, this, [this, id](int) {
+        if (const TabEntry* t = activeTab(); t && t->id == id) {
+            const QTextCursor c = t->textEdit->textCursor();
+            updateStatusBar(c.blockNumber() + 1, c.positionInBlock() + 1,
+                            std::abs(c.selectionEnd() - c.selectionStart()));
+        }
+    });
+
+    stack_->addWidget(tab->page);
+    tabs_.push_back(std::move(tab));
+
+    const int newIdx = tabBar_->addTab(tabShortName(target));
+    tabBar_->setTabData(newIdx, QVariant::fromValue(static_cast<qulonglong>(id)));
+    syncTabLabel(*raw);
+    tabBar_->setVisible(true);
+    tabDivider_->setVisible(true);
+    tabBar_->setCurrentIndex(newIdx);
+    switchToTabIndex(newIdx);
+    return raw;
+}
+
+PreviewEditorPanel::TabEntry* PreviewEditorPanel::ensureTab(std::uint64_t tabId,
+                                                            const PreviewTarget& target) {
+    if (tabId != 0) {
+        if (TabEntry* existing = findTab(tabId)) {
+            existing->target = target;
+            return existing;
+        }
+    }
+    if (const std::uint64_t dupId = findTabForTarget(target); dupId != 0) {
+        TabEntry* dup = findTab(dupId);
+        activateTab(dupId);
+        return dup;
+    }
+    return createTab(target);
+}
+
+void PreviewEditorPanel::switchToTabIndex(int index) {
+    if (index < 0 || index >= static_cast<int>(tabs_.size())) {
+        stack_->setCurrentWidget(emptyPage_);
+        findBar_->setVisible(false);
+        updateHeader();
+        emit stateChanged();
+        return;
+    }
+    TabEntry* tab = tabs_[static_cast<std::size_t>(index)].get();
+    stack_->setCurrentWidget(tab->page);
+    if (tab->mode == PreviewMode::Text) {
+        btnWrap_->blockSignals(true);
+        btnWrap_->setChecked(tab->textEdit->lineWrapMode() == QPlainTextEdit::WidgetWidth);
+        btnWrap_->blockSignals(false);
+        const QTextCursor c = tab->textEdit->textCursor();
+        updateStatusBar(c.blockNumber() + 1, c.positionInBlock() + 1,
+                        std::abs(c.selectionEnd() - c.selectionStart()));
+        statusLangBadge_->setText(codeLanguageDisplayName(tab->textEdit->language()));
+        if (findBar_->isVisible() && !findEdit_->text().isEmpty()) {
+            updateFindHighlights(false);
+        }
+    } else if (tab->mode == PreviewMode::Image) {
+        btnFit_->blockSignals(true);
+        btnFit_->setChecked(tab->fitToWindow);
+        btnFit_->blockSignals(false);
+        updateImageDisplay(tab);
+        findBar_->setVisible(false);
     } else {
-        headerWidget_->setStyleSheet(QStringLiteral("QWidget { background: #FFFFFF; }"));
-        headerDivider_->setStyleSheet(QStringLiteral("background: #E2E8F0;"));
-        pathLabel_->setStyleSheet(QStringLiteral("color: #0F172A;"));
-        dirtyLabel_->setStyleSheet(QStringLiteral("color: #D97706; font-weight: bold;"));
-        metaLabel_->setStyleSheet(QStringLiteral("color: #64748B;"));
-        findBar_->setStyleSheet(QStringLiteral(
-            "QWidget { background: #F8FAFC; border-bottom: 1px solid #E2E8F0; }"));
-        findCountLabel_->setStyleSheet(QStringLiteral("color: #64748B; border: none;"));
-        editorStatusBar_->setStyleSheet(QStringLiteral(
-            "QWidget { background: #F8FAFC; border-top: 1px solid #E2E8F0; color: #475569; font-size: 8.5pt; }"));
-        statusLangBadge_->setStyleSheet(QStringLiteral(
-            "background: #EFF6FF; color: #1D4ED8; border-radius: 3px; padding: 1px 6px; font-weight: 600; border: none;"));
-        emptyPage_->setStyleSheet(QStringLiteral("QWidget { background: #FFFFFF; }"));
-        emptyTitleLabel_->setStyleSheet(QStringLiteral("color: #1E293B;"));
-        emptyHintsLabel_->setStyleSheet(QStringLiteral("color: #64748B; line-height: 1.6;"));
-        messageLabel_->setStyleSheet(QStringLiteral("background: #FFFFFF; color: #64748B; padding: 24px;"));
+        findBar_->setVisible(false);
     }
-    updateSaveButtonStyle();
+    updateHeader();
+    emit stateChanged();
 }
 
-void PreviewEditorPanel::updateSaveButtonStyle() {
-    if (isDirty()) {
-        btnSave_->setStyleSheet(QStringLiteral(
-            "QPushButton { background: #2563EB; color: #FFFFFF; border: 1px solid #2563EB; "
-            "border-radius: 6px; padding: 4px 12px; font-weight: 600; }"
-            "QPushButton:hover { background: #1D4ED8; border-color: #1D4ED8; }"));
+void PreviewEditorPanel::syncTabLabel(const TabEntry& tab) {
+    const int idx = tabIndexById(tab.id);
+    if (idx < 0) {
+        return;
+    }
+    const QString base = tabShortName(tab.target);
+    const bool dirty = (tab.mode == PreviewMode::Text && tab.textEdit->document()->isModified());
+    tabBar_->setTabText(idx, dirty ? (QStringLiteral("● ") + base) : base);
+
+    const QString iconName = (tab.mode == PreviewMode::Image) ? QStringLiteral("file-image")
+                                                              : fileIconNameForFileName(base);
+    tabBar_->setTabIcon(idx, appIcon(iconName));
+
+    QString srcLabel;
+    if (tab.target.source == PreviewSource::Local) {
+        srcLabel = tr("[本地] ");
+    } else if (tab.target.source == PreviewSource::Remote) {
+        srcLabel = tr("[远端] ");
+    }
+    tabBar_->setTabToolTip(idx, srcLabel + tab.target.displayPath +
+                                    (dirty ? tr("（未保存）") : QString()));
+}
+
+void PreviewEditorPanel::syncTabOrderFromBar(int from, int to) {
+    if (from < 0 || to < 0 || from == to || from >= static_cast<int>(tabs_.size()) ||
+        to >= static_cast<int>(tabs_.size())) {
+        return;
+    }
+    auto moved = std::move(tabs_[static_cast<std::size_t>(from)]);
+    tabs_.erase(tabs_.begin() + from);
+    tabs_.insert(tabs_.begin() + to, std::move(moved));
+}
+
+void PreviewEditorPanel::showTabContextMenu(const QPoint& pos) {
+    const int idx = tabBar_->tabAt(pos);
+    if (idx < 0 || idx >= static_cast<int>(tabs_.size())) {
+        return;
+    }
+    const std::uint64_t clickedId = tabs_[static_cast<std::size_t>(idx)]->id;
+    QMenu menu(this);
+    QAction* actClose = menu.addAction(tr("关闭"));
+    QAction* actCloseOthers = menu.addAction(tr("关闭其他"));
+    QAction* actCloseRight = menu.addAction(tr("关闭右侧"));
+    menu.addSeparator();
+    QAction* actCloseAll = menu.addAction(tr("全部关闭"));
+    actCloseOthers->setEnabled(tabs_.size() > 1);
+    actCloseRight->setEnabled(idx + 1 < static_cast<int>(tabs_.size()));
+
+    QAction* chosen = menu.exec(tabBar_->mapToGlobal(pos));
+    if (chosen == actClose) {
+        closeTab(clickedId, true);
+    } else if (chosen == actCloseOthers) {
+        closeOtherTabs(clickedId);
+    } else if (chosen == actCloseRight) {
+        closeTabsToRight(clickedId);
+    } else if (chosen == actCloseAll) {
+        closeAllTabs();
+    }
+}
+
+void PreviewEditorPanel::closeOtherTabs(std::uint64_t keepId) {
+    std::vector<std::uint64_t> ids;
+    for (const auto& t : tabs_) {
+        if (t->id != keepId) {
+            ids.push_back(t->id);
+        }
+    }
+    for (std::uint64_t id : ids) {
+        if (!closeTab(id, true)) {
+            break;
+        }
+    }
+}
+
+void PreviewEditorPanel::closeTabsToRight(std::uint64_t anchorId) {
+    const int idx = tabIndexById(anchorId);
+    if (idx < 0) {
+        return;
+    }
+    std::vector<std::uint64_t> ids;
+    for (int i = idx + 1; i < static_cast<int>(tabs_.size()); ++i) {
+        ids.push_back(tabs_[static_cast<std::size_t>(i)]->id);
+    }
+    for (std::uint64_t id : ids) {
+        if (!closeTab(id, true)) {
+            break;
+        }
+    }
+}
+
+void PreviewEditorPanel::closeAllTabs() {
+    std::vector<std::uint64_t> ids;
+    for (const auto& t : tabs_) {
+        ids.push_back(t->id);
+    }
+    for (std::uint64_t id : ids) {
+        if (!closeTab(id, true)) {
+            break;
+        }
+    }
+}
+
+void PreviewEditorPanel::cycleTab(int delta) {
+    const int count = static_cast<int>(tabs_.size());
+    if (count <= 1) {
+        return;
+    }
+    const int next = (tabBar_->currentIndex() + delta + count) % count;
+    tabBar_->setCurrentIndex(next);
+}
+
+bool PreviewEditorPanel::confirmDiscardTab(const TabEntry& tab, QWidget* parent) {
+    if (tab.mode != PreviewMode::Text || !tab.textEdit->document()->isModified()) {
+        return true;
+    }
+    const auto btn = QMessageBox::question(
+        parent, tr("未保存的修改"),
+        tr("文件「%1」有未保存的修改，是否放弃这些修改？").arg(tab.target.displayPath),
+        QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel);
+    return btn == QMessageBox::Discard;
+}
+
+bool PreviewEditorPanel::closeTab(std::uint64_t tabId, bool askDiscard) {
+    const int idx = tabIndexById(tabId);
+    if (idx < 0) {
+        return false;
+    }
+    if (askDiscard && !confirmDiscardTab(*tabs_[static_cast<std::size_t>(idx)], this)) {
+        return false;
+    }
+    QWidget* page = tabs_[static_cast<std::size_t>(idx)]->page;
+    tabBar_->blockSignals(true);
+    tabBar_->removeTab(idx);
+    tabBar_->blockSignals(false);
+    tabs_.erase(tabs_.begin() + idx);
+    stack_->removeWidget(page);
+    page->deleteLater();
+
+    const bool hasAny = !tabs_.empty();
+    tabBar_->setVisible(hasAny);
+    tabDivider_->setVisible(hasAny);
+    if (hasAny) {
+        const int nextIdx = std::min(idx, static_cast<int>(tabs_.size()) - 1);
+        tabBar_->blockSignals(true);
+        tabBar_->setCurrentIndex(nextIdx);
+        tabBar_->blockSignals(false);
+        switchToTabIndex(nextIdx);
     } else {
-        btnSave_->setStyleSheet(QString());
+        switchToTabIndex(-1);
+    }
+    return true;
+}
+
+bool PreviewEditorPanel::confirmDiscardAllIfDirty(QWidget* parent) {
+    for (const auto& t : tabs_) {
+        if (!confirmDiscardTab(*t, parent)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// ============================================================================
+// 公共读写 API
+// ============================================================================
+
+PreviewMode PreviewEditorPanel::mode() const noexcept {
+    const TabEntry* t = activeTab();
+    return t ? t->mode : PreviewMode::Empty;
+}
+
+const PreviewTarget& PreviewEditorPanel::currentTarget() const noexcept {
+    const TabEntry* t = activeTab();
+    return t ? t->target : emptyTarget_;
+}
+
+bool PreviewEditorPanel::hasOpenFile() const noexcept {
+    const TabEntry* t = activeTab();
+    return t != nullptr && t->target.source != PreviewSource::None;
+}
+
+bool PreviewEditorPanel::isTextEditable() const noexcept {
+    const TabEntry* t = activeTab();
+    return t != nullptr && t->mode == PreviewMode::Text;
+}
+
+bool PreviewEditorPanel::isDirty() const noexcept {
+    const TabEntry* t = activeTab();
+    return t != nullptr && t->mode == PreviewMode::Text && t->textEdit->document()->isModified();
+}
+
+QPlainTextEdit* PreviewEditorPanel::textEditForTest() const noexcept {
+    const TabEntry* t = activeTab();
+    return t ? t->textEdit : nullptr;
+}
+
+QLabel* PreviewEditorPanel::imageLabelForTest() const noexcept {
+    const TabEntry* t = activeTab();
+    return t ? t->imageLabel : nullptr;
+}
+
+std::uint64_t PreviewEditorPanel::showLoadingTab(const PreviewTarget& target) {
+    TabEntry* tab = ensureTab(0, target);
+    tab->target = target;
+    tab->hadUtf8Bom = false;
+    tab->hadCrlf = false;
+    tab->image = QImage();
+    tab->textEdit->blockSignals(true);
+    tab->textEdit->clear();
+    tab->textEdit->document()->setModified(false);
+    tab->textEdit->setSearchHighlights({});
+    tab->textEdit->blockSignals(false);
+    tab->messageLabel->setText(tr("正在加载 %1 ...").arg(target.displayPath));
+    setTabMode(*tab, PreviewMode::Message);
+    syncTabLabel(*tab);
+    activateTab(tab->id);
+    return tab->id;
+}
+
+std::uint64_t PreviewEditorPanel::showMessageInTab(std::uint64_t tabId,
+                                                   const QString& message,
+                                                   const PreviewTarget& target) {
+    if (tabId == 0 && target.source == PreviewSource::None) {
+        if (TabEntry* cur = activeTab()) {
+            cur->messageLabel->setText(message);
+            setTabMode(*cur, PreviewMode::Message);
+            return cur->id;
+        }
+        return 0;
+    }
+    TabEntry* tab = ensureTab(tabId, target);
+    tab->target = target;
+    tab->hadUtf8Bom = false;
+    tab->hadCrlf = false;
+    tab->image = QImage();
+    tab->textEdit->blockSignals(true);
+    tab->textEdit->clear();
+    tab->textEdit->document()->setModified(false);
+    tab->textEdit->setSearchHighlights({});
+    tab->textEdit->blockSignals(false);
+    tab->messageLabel->setText(message);
+    setTabMode(*tab, PreviewMode::Message);
+    syncTabLabel(*tab);
+    return tab->id;
+}
+
+bool PreviewEditorPanel::openTextInTab(std::uint64_t tabId, const PreviewTarget& target,
+                                       const QByteArray& rawBytes, QString& errorOut) {
+    if (looksBinary(rawBytes)) {
+        errorOut = tr("检测到二进制文件（含 NUL 字节），不支持文本编辑。");
+        showMessageInTab(tabId, errorOut, target);
+        return false;
+    }
+    TabEntry* tab = ensureTab(tabId, target);
+    QByteArray payload = rawBytes;
+    tab->hadUtf8Bom = payload.startsWith("\xEF\xBB\xBF");
+    if (tab->hadUtf8Bom) {
+        payload.remove(0, 3);
+    }
+    tab->hadCrlf = payload.contains("\r\n");
+
+    const QString text = QString::fromUtf8(payload.constData(), payload.size());
+    tab->target = target;
+    tab->image = QImage();
+
+    tab->textEdit->blockSignals(true);
+    tab->textEdit->setSearchHighlights({});
+    tab->textEdit->setPlainText(text);
+    tab->textEdit->document()->setModified(false);
+    tab->textEdit->moveCursor(QTextCursor::Start);
+    tab->textEdit->blockSignals(false);
+
+    redetectLanguage(*tab);
+    setTabMode(*tab, PreviewMode::Text);
+    syncTabLabel(*tab);
+    if (tab == activeTab()) {
+        updateStatusBar(1, 1, 0);
+        statusLangBadge_->setText(codeLanguageDisplayName(tab->textEdit->language()));
+        updateHeader();
+        emit stateChanged();
+    }
+    return true;
+}
+
+bool PreviewEditorPanel::openImageInTab(std::uint64_t tabId, const PreviewTarget& target,
+                                        const QByteArray& rawBytes, QString& errorOut) {
+    QByteArray copy = rawBytes;
+    QBuffer buf(&copy);
+    buf.open(QIODevice::ReadOnly);
+    QImageReader reader(&buf);
+    reader.setAutoTransform(true);
+    QImage img = reader.read();
+    if (img.isNull()) {
+        errorOut = tr("无法解析图片：%1").arg(reader.errorString());
+        showMessageInTab(tabId, errorOut, target);
+        return false;
+    }
+
+    TabEntry* tab = ensureTab(tabId, target);
+    tab->target = target;
+    tab->image = std::move(img);
+    tab->hadUtf8Bom = false;
+    tab->hadCrlf = false;
+    tab->fitToWindow = true;
+    tab->zoomFactor = 1.0;
+
+    tab->textEdit->blockSignals(true);
+    tab->textEdit->clear();
+    tab->textEdit->document()->setModified(false);
+    tab->textEdit->setSearchHighlights({});
+    tab->textEdit->blockSignals(false);
+
+    setTabMode(*tab, PreviewMode::Image);
+    updateImageDisplay(tab);
+    syncTabLabel(*tab);
+    if (tab == activeTab()) {
+        btnFit_->blockSignals(true);
+        btnFit_->setChecked(true);
+        btnFit_->blockSignals(false);
+        updateHeader();
+        emit stateChanged();
+    }
+    return true;
+}
+
+void PreviewEditorPanel::markTabSaved(std::uint64_t tabId) {
+    if (TabEntry* tab = findTab(tabId)) {
+        tab->textEdit->document()->setModified(false);
+        syncTabLabel(*tab);
+        if (tab == activeTab()) {
+            updateHeader();
+            emit stateChanged();
+        }
     }
 }
 
-void PreviewEditorPanel::redetectLanguage() {
-    const QString firstLine = textEdit_->document()->firstBlock().text();
-    const CodeLanguage lang = detectCodeLanguage(target_.displayPath, firstLine);
-    textEdit_->setLanguage(lang);
-    statusLangBadge_->setText(codeLanguageDisplayName(lang));
+void PreviewEditorPanel::showLoading(const QString& displayPath) {
+    PreviewTarget t;
+    t.displayPath = displayPath;
+    showLoadingTab(t);
+}
+
+void PreviewEditorPanel::showMessage(const QString& message, const PreviewTarget& target) {
+    showMessageInTab(0, message, target);
+}
+
+bool PreviewEditorPanel::openText(const PreviewTarget& target, const QByteArray& rawBytes,
+                                  QString& errorOut) {
+    return openTextInTab(0, target, rawBytes, errorOut);
+}
+
+bool PreviewEditorPanel::openImage(const PreviewTarget& target, const QByteArray& rawBytes,
+                                   QString& errorOut) {
+    return openImageInTab(0, target, rawBytes, errorOut);
+}
+
+void PreviewEditorPanel::clear() {
+    while (!tabs_.empty()) {
+        (void)closeTab(tabs_.back()->id, false);
+    }
+}
+
+QByteArray PreviewEditorPanel::encodedTextBytes() const {
+    const TabEntry* tab = activeTab();
+    if (tab == nullptr || tab->mode != PreviewMode::Text) {
+        return {};
+    }
+    QString text = tab->textEdit->toPlainText();
+    if (tab->hadCrlf) {
+        text.replace(QLatin1Char('\n'), QStringLiteral("\r\n"));
+    }
+    QByteArray out = text.toUtf8();
+    if (tab->hadUtf8Bom) {
+        out.prepend("\xEF\xBB\xBF");
+    }
+    return out;
+}
+
+void PreviewEditorPanel::markSaved() {
+    if (TabEntry* tab = activeTab()) {
+        markTabSaved(tab->id);
+    }
+}
+
+bool PreviewEditorPanel::confirmDiscardIfDirty(QWidget* parent) {
+    const TabEntry* tab = activeTab();
+    return tab ? confirmDiscardTab(*tab, parent) : true;
 }
 
 bool PreviewEditorPanel::isImageFileName(const QString& fileName) {
@@ -485,220 +1020,171 @@ bool PreviewEditorPanel::looksBinary(const QByteArray& bytes) {
     return false;
 }
 
-bool PreviewEditorPanel::isDirty() const noexcept {
-    return mode_ == PreviewMode::Text && textEdit_ != nullptr &&
-           textEdit_->document()->isModified();
-}
+// ============================================================================
+// 主题与 UI 更新
+// ============================================================================
 
-void PreviewEditorPanel::showLoading(const QString& displayPath) {
-    target_ = {};
-    hadUtf8Bom_ = false;
-    hadCrlf_ = false;
-    image_ = QImage();
-    textEdit_->blockSignals(true);
-    textEdit_->clear();
-    textEdit_->document()->setModified(false);
-    textEdit_->setSearchHighlights({});
-    textEdit_->blockSignals(false);
-    messageLabel_->setText(tr("正在加载 %1 ...").arg(displayPath));
-    setMode(PreviewMode::Message);
-    pathLabel_->setText(QFileInfo(displayPath).fileName().isEmpty() ? displayPath
-                                                                  : QFileInfo(displayPath).fileName());
-    pathLabel_->setToolTip(displayPath);
-}
-
-void PreviewEditorPanel::showMessage(const QString& message, const PreviewTarget& target) {
-    target_ = target;
-    hadUtf8Bom_ = false;
-    hadCrlf_ = false;
-    image_ = QImage();
-    textEdit_->blockSignals(true);
-    textEdit_->clear();
-    textEdit_->document()->setModified(false);
-    textEdit_->setSearchHighlights({});
-    textEdit_->blockSignals(false);
-    messageLabel_->setText(message);
-    setMode(PreviewMode::Message);
-}
-
-bool PreviewEditorPanel::openText(const PreviewTarget& target, const QByteArray& rawBytes,
-                                  QString& errorOut) {
-    if (looksBinary(rawBytes)) {
-        errorOut = tr("检测到二进制文件（含 NUL 字节），不支持文本编辑。");
-        showMessage(errorOut, target);
-        return false;
+void PreviewEditorPanel::setDarkTheme(bool dark) {
+    darkTheme_ = dark;
+    btnTheme_->blockSignals(true);
+    btnTheme_->setChecked(dark);
+    btnTheme_->setIcon(appIcon(dark ? QStringLiteral("sun") : QStringLiteral("moon")));
+    btnTheme_->setToolTip(dark ? tr("切换为浅色主题") : tr("切换为深色主题"));
+    btnTheme_->blockSignals(false);
+    for (const auto& t : tabs_) {
+        t->textEdit->setDarkTheme(dark);
+        t->textEdit->setCustomSurfaceColors(customSurface_, customText_, customAccent_);
+        t->textEdit->setBackgroundImage(editorBgImage_, editorBgOpacity_);
+        t->messageLabel->setStyleSheet(
+            dark ? QStringLiteral("background: %1; color: #94A3B8; padding: 24px;")
+                       .arg(customSurface_.isValid() ? customSurface_.name()
+                                                     : QStringLiteral("#1E222A"))
+                 : QStringLiteral("background: %1; color: #64748B; padding: 24px;")
+                       .arg(customSurface_.isValid() ? customSurface_.name()
+                                                     : QStringLiteral("#FFFFFF")));
     }
-
-    QByteArray payload = rawBytes;
-    hadUtf8Bom_ = payload.startsWith("\xEF\xBB\xBF");
-    if (hadUtf8Bom_) {
-        payload.remove(0, 3);
+    updateChromeTheme();
+    if (findBar_->isVisible() && !findEdit_->text().isEmpty()) {
+        updateFindHighlights(false);
     }
-    hadCrlf_ = payload.contains("\r\n");
-
-    const QString text = QString::fromUtf8(payload.constData(), payload.size());
-    target_ = target;
-    image_ = QImage();
-
-    textEdit_->blockSignals(true);
-    textEdit_->setSearchHighlights({});
-    textEdit_->setPlainText(text);
-    textEdit_->document()->setModified(false);
-    textEdit_->moveCursor(QTextCursor::Start);
-    textEdit_->blockSignals(false);
-
-    redetectLanguage();
-    setMode(PreviewMode::Text);
-    updateStatusBar(1, 1, 0);
-    return true;
 }
 
-bool PreviewEditorPanel::openImage(const PreviewTarget& target, const QByteArray& rawBytes,
-                                   QString& errorOut) {
-    QByteArray copy = rawBytes;
-    QBuffer buf(&copy);
-    buf.open(QIODevice::ReadOnly);
-    QImageReader reader(&buf);
-    reader.setAutoTransform(true);
-    QImage img = reader.read();
-    if (img.isNull()) {
-        errorOut = tr("无法解析图片：%1").arg(reader.errorString());
-        showMessage(errorOut, target);
-        return false;
-    }
-
-    target_ = target;
-    image_ = std::move(img);
-    hadUtf8Bom_ = false;
-    hadCrlf_ = false;
-    fitToWindow_ = true;
-    zoomFactor_ = 1.0;
-    btnFit_->blockSignals(true);
-    btnFit_->setChecked(true);
-    btnFit_->blockSignals(false);
-
-    textEdit_->blockSignals(true);
-    textEdit_->clear();
-    textEdit_->document()->setModified(false);
-    textEdit_->setSearchHighlights({});
-    textEdit_->blockSignals(false);
-
-    setMode(PreviewMode::Image);
-    updateImageDisplay();
-    return true;
+void PreviewEditorPanel::applyThemeSettings(const ThemeSettings& settings) {
+    customSurface_ = QColor(settings.surfaceBg);
+    customWindow_ = QColor(settings.windowBg);
+    customText_ = QColor(settings.textColor);
+    customAccent_ = QColor(settings.accentColor);
+    editorBgImage_ = settings.editorBgImage;
+    editorBgOpacity_ = settings.editorBgOpacity;
+    setDarkTheme(isThemeDark(settings));
 }
 
-void PreviewEditorPanel::clear() {
-    target_ = {};
-    hadUtf8Bom_ = false;
-    hadCrlf_ = false;
-    image_ = QImage();
-    textEdit_->blockSignals(true);
-    textEdit_->clear();
-    textEdit_->document()->setModified(false);
-    textEdit_->setSearchHighlights({});
-    textEdit_->blockSignals(false);
-    imageLabel_->clear();
-    setMode(PreviewMode::Empty);
+void PreviewEditorPanel::updateChromeTheme() {
+    const bool dark = darkTheme_;
+    const QColor surf = customSurface_.isValid()
+                            ? customSurface_
+                            : QColor(dark ? QStringLiteral("#1E222A")
+                                          : QStringLiteral("#FFFFFF"));
+    const QColor chrome = customWindow_.isValid()
+                              ? customWindow_
+                              : QColor(dark ? QStringLiteral("#151820")
+                                            : QStringLiteral("#F1F5F9"));
+    const QColor fg = customText_.isValid()
+                          ? customText_
+                          : QColor(dark ? QStringLiteral("#E2E8F0")
+                                        : QStringLiteral("#0F172A"));
+    const QColor accent = customAccent_.isValid()
+                              ? customAccent_
+                              : QColor(dark ? QStringLiteral("#3B82F6")
+                                            : QStringLiteral("#2563EB"));
+    const QString divHex = dark ? QStringLiteral("#2A2F3A") : QStringLiteral("#E2E8F0");
+    const QString mutedHex = dark ? QStringLiteral("#94A3B8") : QStringLiteral("#64748B");
+    tabBar_->setStyleSheet(
+        QStringLiteral(
+            "QTabBar { background: %1; }"
+            "QTabBar::tab { background: %1; color: %2; padding: 6px 12px; "
+            "border: none; border-right: 1px solid %3; border-top: 2px solid transparent; }"
+            "QTabBar::tab:hover { background: %4; color: %5; }"
+            "QTabBar::tab:selected { background: %4; color: %5; "
+            "border-top: 2px solid %6; font-weight: 600; }")
+            .arg(chrome.name(), mutedHex, divHex, surf.name(), fg.name(), accent.name()));
+    tabDivider_->setStyleSheet(QStringLiteral("background: %1;").arg(divHex));
+    headerWidget_->setStyleSheet(QStringLiteral("QWidget { background: %1; }").arg(surf.name()));
+    headerDivider_->setStyleSheet(QStringLiteral("background: %1;").arg(divHex));
+    pathLabel_->setStyleSheet(QStringLiteral("color: %1;").arg(fg.name()));
+    dirtyLabel_->setStyleSheet(
+        QStringLiteral("color: %1; font-weight: bold;")
+            .arg(dark ? QStringLiteral("#FBBF24") : QStringLiteral("#D97706")));
+    metaLabel_->setStyleSheet(QStringLiteral("color: %1;").arg(mutedHex));
+    findBar_->setStyleSheet(
+        QStringLiteral("QWidget { background: %1; border-bottom: 1px solid %2; }")
+            .arg(chrome.name(), divHex));
+    findCountLabel_->setStyleSheet(QStringLiteral("color: %1; border: none;").arg(mutedHex));
+    editorStatusBar_->setStyleSheet(
+        QStringLiteral("QWidget { background: %1; border-top: 1px solid %2; color: %3; font-size: 8.5pt; }")
+            .arg(chrome.name(), divHex, mutedHex));
+    statusLangBadge_->setStyleSheet(
+        QStringLiteral("background: %1; color: %2; border-radius: 3px; padding: 1px 6px; font-weight: 600; border: none;")
+            .arg(dark ? QStringLiteral("#263147") : QStringLiteral("#EFF6FF"), accent.name()));
+    emptyPage_->setStyleSheet(QStringLiteral("QWidget { background: %1; }").arg(surf.name()));
+    emptyTitleLabel_->setStyleSheet(QStringLiteral("color: %1;").arg(fg.name()));
+    emptyHintsLabel_->setStyleSheet(
+        QStringLiteral("color: %1; line-height: 1.6;").arg(mutedHex));
+    updateSaveButtonStyle();
 }
 
-QByteArray PreviewEditorPanel::encodedTextBytes() const {
-    QString text = textEdit_->toPlainText();
-    if (hadCrlf_) {
-        text.replace(QLatin1Char('\n'), QStringLiteral("\r\n"));
+void PreviewEditorPanel::updateSaveButtonStyle() {
+    if (isDirty()) {
+        btnSave_->setStyleSheet(QStringLiteral(
+            "QPushButton { background: #2563EB; color: #FFFFFF; border: 1px solid #2563EB; "
+            "border-radius: 6px; padding: 4px 12px; font-weight: 600; }"
+            "QPushButton:hover { background: #1D4ED8; border-color: #1D4ED8; }"));
+    } else {
+        btnSave_->setStyleSheet(QString());
     }
-    QByteArray out = text.toUtf8();
-    if (hadUtf8Bom_) {
-        out.prepend("\xEF\xBB\xBF");
-    }
-    return out;
 }
 
-void PreviewEditorPanel::markSaved() {
-    textEdit_->document()->setModified(false);
-    updateHeader();
-    emit stateChanged();
+void PreviewEditorPanel::redetectLanguage(TabEntry& tab) {
+    const QString firstLine = tab.textEdit->document()->firstBlock().text();
+    const CodeLanguage lang = detectCodeLanguage(tab.target.displayPath, firstLine);
+    tab.textEdit->setLanguage(lang);
 }
 
-bool PreviewEditorPanel::confirmDiscardIfDirty(QWidget* parent) {
-    if (!isDirty()) {
-        return true;
+void PreviewEditorPanel::setTabMode(TabEntry& tab, PreviewMode mode) {
+    tab.mode = mode;
+    switch (mode) {
+    case PreviewMode::Empty:
+    case PreviewMode::Message:
+        tab.page->setCurrentIndex(kTabPageMessage);
+        break;
+    case PreviewMode::Text:
+        tab.page->setCurrentIndex(kTabPageText);
+        break;
+    case PreviewMode::Image:
+        tab.page->setCurrentIndex(kTabPageImage);
+        break;
     }
-    const auto btn = QMessageBox::question(
-        parent, tr("未保存的修改"),
-        tr("文件「%1」有未保存的修改，是否放弃这些修改？").arg(target_.displayPath),
-        QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel);
-    return btn == QMessageBox::Discard;
+    if (&tab == activeTab()) {
+        updateHeader();
+        emit stateChanged();
+    }
 }
 
 void PreviewEditorPanel::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
-    if (mode_ == PreviewMode::Image && fitToWindow_) {
-        updateImageDisplay();
+    if (TabEntry* tab = activeTab(); tab && tab->mode == PreviewMode::Image && tab->fitToWindow) {
+        updateImageDisplay(tab);
     }
-}
-
-void PreviewEditorPanel::setMode(PreviewMode mode) {
-    const bool changed = (mode_ != mode);
-    mode_ = mode;
-    switch (mode_) {
-    case PreviewMode::Empty:
-        stack_->setCurrentIndex(kPageEmpty);
-        break;
-    case PreviewMode::Message:
-        stack_->setCurrentIndex(kPageMessage);
-        break;
-    case PreviewMode::Text:
-        stack_->setCurrentIndex(kPageText);
-        break;
-    case PreviewMode::Image:
-        stack_->setCurrentIndex(kPageImage);
-        break;
-    }
-    if (changed && QApplication::platformName() != QLatin1String("offscreen")) {
-        auto* effect = new QGraphicsOpacityEffect(stack_);
-        effect->setOpacity(0.35);
-        stack_->setGraphicsEffect(effect);
-        auto* anim = new QPropertyAnimation(effect, "opacity", stack_);
-        anim->setDuration(160);
-        anim->setStartValue(0.35);
-        anim->setEndValue(1.0);
-        anim->setEasingCurve(QEasingCurve::OutCubic);
-        connect(anim, &QPropertyAnimation::finished, stack_, [this] {
-            stack_->setGraphicsEffect(nullptr);  // 动画结束移除 effect，保持字体锐利渲染
-        });
-        anim->start(QAbstractAnimation::DeleteWhenStopped);
-    }
-    updateHeader();
-    emit stateChanged();
 }
 
 void PreviewEditorPanel::updateHeader() {
-    const bool hasTarget = target_.source != PreviewSource::None;
-    const bool isText = mode_ == PreviewMode::Text;
-    const bool isImage = mode_ == PreviewMode::Image;
+    const TabEntry* tab = activeTab();
+    const bool hasTab = (tab != nullptr);
+    const bool hasTarget = hasTab && tab->target.source != PreviewSource::None;
+    const bool isText = hasTab && tab->mode == PreviewMode::Text;
+    const bool isImage = hasTab && tab->mode == PreviewMode::Image;
 
-    if (hasTarget) {
-        const QString base = QFileInfo(target_.displayPath).fileName();
+    if (hasTab) {
+        const QString base = tabShortName(tab->target);
         const QString iconName = isImage ? QStringLiteral("file-image")
                                          : fileIconNameForFileName(base);
         fileIconLabel_->setPixmap(appIcon(iconName).pixmap(16, 16));
         fileIconLabel_->setVisible(true);
-        pathLabel_->setText(base.isEmpty() ? target_.displayPath : base);
-        pathLabel_->setToolTip(target_.displayPath);
+        pathLabel_->setText(base);
+        pathLabel_->setToolTip(tab->target.displayPath);
     } else {
         fileIconLabel_->setVisible(false);
         pathLabel_->setText(tr("代码编辑 / 预览"));
         pathLabel_->setToolTip(QString());
     }
 
-    if (target_.source == PreviewSource::Local) {
+    if (hasTarget && tab->target.source == PreviewSource::Local) {
         sourceBadge_->setText(tr("本地"));
         sourceBadge_->setStyleSheet(
             darkTheme_ ? QStringLiteral("background: #1E3A5F; color: #7DD3FC; border-radius: 4px; padding: 1px 6px; font-size: 8pt; font-weight: 600;")
                        : QStringLiteral("background: #E0F2FE; color: #0369A1; border-radius: 4px; padding: 1px 6px; font-size: 8pt; font-weight: 600;"));
         sourceBadge_->setVisible(true);
-    } else if (target_.source == PreviewSource::Remote) {
+    } else if (hasTarget && tab->target.source == PreviewSource::Remote) {
         sourceBadge_->setText(tr("远端"));
         sourceBadge_->setStyleSheet(
             darkTheme_ ? QStringLiteral("background: #14432A; color: #86EFAC; border-radius: 4px; padding: 1px 6px; font-size: 8pt; font-weight: 600;")
@@ -711,8 +1197,9 @@ void PreviewEditorPanel::updateHeader() {
     dirtyLabel_->setVisible(isDirty());
     updateSaveButtonStyle();
 
-    if (isImage && !image_.isNull()) {
-        metaLabel_->setText(QStringLiteral("%1 × %2 px").arg(image_.width()).arg(image_.height()));
+    if (isImage && !tab->image.isNull()) {
+        metaLabel_->setText(
+            QStringLiteral("%1 × %2 px").arg(tab->image.width()).arg(tab->image.height()));
         metaLabel_->setVisible(true);
     } else {
         metaLabel_->setVisible(false);
@@ -720,10 +1207,9 @@ void PreviewEditorPanel::updateHeader() {
 
     btnWrap_->setVisible(isText);
     btnFind_->setVisible(isText);
-    btnTheme_->setVisible(isText || mode_ == PreviewMode::Empty);
+    btnTheme_->setVisible(isText || !hasTab);
     if (!isText && findBar_ != nullptr) {
         findBar_->setVisible(false);
-        textEdit_->setSearchHighlights({});
     }
     btnSave_->setVisible(isText);
     btnSave_->setEnabled(isText);
@@ -735,70 +1221,76 @@ void PreviewEditorPanel::updateHeader() {
     btnZoom100_->setVisible(isImage);
 
     btnReload_->setVisible(hasTarget);
-    btnClose_->setVisible(hasTarget);
+    btnClose_->setVisible(hasTab);
 }
 
 void PreviewEditorPanel::updateStatusBar(int line, int column, int selectedChars) {
-    if (editorStatusBar_ == nullptr) {
+    const TabEntry* tab = activeTab();
+    if (editorStatusBar_ == nullptr || tab == nullptr) {
         return;
     }
     statusCursorLabel_->setText(tr("行 %1, 列 %2").arg(line).arg(column));
-    statusLinesLabel_->setText(tr("共 %1 行").arg(std::max(1, textEdit_->blockCount())));
+    statusLinesLabel_->setText(tr("共 %1 行").arg(std::max(1, tab->textEdit->blockCount())));
     if (selectedChars > 0) {
         statusSelectionLabel_->setText(tr("已选 %1 字符").arg(selectedChars));
         statusSelectionLabel_->setVisible(true);
     } else {
         statusSelectionLabel_->setVisible(false);
     }
-    statusEncodingLabel_->setText(hadUtf8Bom_ ? QStringLiteral("UTF-8 BOM")
-                                              : QStringLiteral("UTF-8"));
-    statusEolLabel_->setText(hadCrlf_ ? QStringLiteral("CRLF") : QStringLiteral("LF"));
+    statusEncodingLabel_->setText(tab->hadUtf8Bom ? QStringLiteral("UTF-8 BOM")
+                                                 : QStringLiteral("UTF-8"));
+    statusEolLabel_->setText(tab->hadCrlf ? QStringLiteral("CRLF") : QStringLiteral("LF"));
 }
 
-void PreviewEditorPanel::updateImageDisplay() {
-    if (image_.isNull()) {
-        imageLabel_->clear();
+void PreviewEditorPanel::updateImageDisplay(TabEntry* tab) {
+    if (tab == nullptr || tab->image.isNull()) {
+        if (tab) {
+            tab->imageLabel->clear();
+        }
         return;
     }
-    const QPixmap full = QPixmap::fromImage(image_);
-    if (fitToWindow_) {
-        const QSize avail = imageScroll_->viewport()->size() - QSize(12, 12);
+    const QPixmap full = QPixmap::fromImage(tab->image);
+    if (tab->fitToWindow) {
+        const QSize avail = tab->imageScroll->viewport()->size() - QSize(12, 12);
         if (avail.width() > 10 && avail.height() > 10 &&
             (full.width() > avail.width() || full.height() > avail.height())) {
             const QPixmap scaled =
                 full.scaled(avail, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-            imageLabel_->setPixmap(scaled);
-            imageLabel_->resize(scaled.size());
+            tab->imageLabel->setPixmap(scaled);
+            tab->imageLabel->resize(scaled.size());
             return;
         }
-        imageLabel_->setPixmap(full);
-        imageLabel_->resize(full.size());
+        tab->imageLabel->setPixmap(full);
+        tab->imageLabel->resize(full.size());
         return;
     }
-    const QSize targetSz(std::max(1, static_cast<int>(full.width() * zoomFactor_)),
-                         std::max(1, static_cast<int>(full.height() * zoomFactor_)));
+    const QSize targetSz(std::max(1, static_cast<int>(full.width() * tab->zoomFactor)),
+                         std::max(1, static_cast<int>(full.height() * tab->zoomFactor)));
     const QPixmap scaled = full.scaled(targetSz, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    imageLabel_->setPixmap(scaled);
-    imageLabel_->resize(scaled.size());
+    tab->imageLabel->setPixmap(scaled);
+    tab->imageLabel->resize(scaled.size());
 }
 
 void PreviewEditorPanel::toggleFindBar(bool show) {
+    TabEntry* tab = activeTab();
     if (findBar_ == nullptr) {
         return;
     }
-    if (!show || !isTextEditable()) {
+    if (!show || tab == nullptr || tab->mode != PreviewMode::Text) {
         findBar_->setVisible(false);
-        textEdit_->setSearchHighlights({});
+        if (tab != nullptr) {
+            tab->textEdit->setSearchHighlights({});
+            if (tab->mode == PreviewMode::Text) {
+                tab->textEdit->setFocus();
+            }
+        }
         findCountLabel_->clear();
         findCurrentIndex_ = -1;
         findTotalCount_ = 0;
-        if (isTextEditable()) {
-            textEdit_->setFocus();
-        }
         return;
     }
     findBar_->setVisible(true);
-    const QString sel = textEdit_->textCursor().selectedText();
+    const QString sel = tab->textEdit->textCursor().selectedText();
     if (!sel.isEmpty() && !sel.contains(QChar(0x2029))) {
         findEdit_->setText(sel);
     }
@@ -808,13 +1300,18 @@ void PreviewEditorPanel::toggleFindBar(bool show) {
 }
 
 void PreviewEditorPanel::updateFindHighlights(bool jumpToNearest) {
+    TabEntry* tab = activeTab();
+    if (tab == nullptr || tab->mode != PreviewMode::Text) {
+        findCountLabel_->clear();
+        return;
+    }
     const QString needle = findEdit_->text();
     QList<QTextEdit::ExtraSelection> extras;
     findTotalCount_ = 0;
     findCurrentIndex_ = -1;
 
-    if (needle.isEmpty() || !isTextEditable()) {
-        textEdit_->setSearchHighlights({});
+    if (needle.isEmpty()) {
+        tab->textEdit->setSearchHighlights({});
         findCountLabel_->clear();
         return;
     }
@@ -823,8 +1320,7 @@ void PreviewEditorPanel::updateFindHighlights(bool jumpToNearest) {
     if (btnFindCase_->isChecked()) {
         flags |= QTextDocument::FindCaseSensitively;
     }
-
-    QTextDocument* doc = textEdit_->document();
+    QTextDocument* doc = tab->textEdit->document();
     QList<QTextCursor> matches;
     QTextCursor scan(doc);
     for (;;) {
@@ -834,19 +1330,19 @@ void PreviewEditorPanel::updateFindHighlights(bool jumpToNearest) {
         }
         matches.push_back(scan);
         if (matches.size() >= 2000) {
-            break;  // 防止超大文件高频匹配卡顿
+            break;
         }
     }
 
     findTotalCount_ = static_cast<int>(matches.size());
     if (findTotalCount_ == 0) {
-        textEdit_->setSearchHighlights({});
+        tab->textEdit->setSearchHighlights({});
         findCountLabel_->setText(tr("无匹配"));
         return;
     }
 
     if (jumpToNearest) {
-        const int curPos = textEdit_->textCursor().selectionStart();
+        const int curPos = tab->textEdit->textCursor().selectionStart();
         findCurrentIndex_ = 0;
         for (int i = 0; i < findTotalCount_; ++i) {
             if (matches[i].selectionStart() >= curPos) {
@@ -866,14 +1362,15 @@ void PreviewEditorPanel::updateFindHighlights(bool jumpToNearest) {
         ex.format.setForeground(i == findCurrentIndex_ ? pal.findCurrentFg : pal.findAllFg);
         extras.push_back(ex);
     }
-    textEdit_->setSearchHighlights(extras);
-    textEdit_->setTextCursor(matches[findCurrentIndex_]);
-    textEdit_->ensureCursorVisible();
+    tab->textEdit->setSearchHighlights(extras);
+    tab->textEdit->setTextCursor(matches[findCurrentIndex_]);
+    tab->textEdit->ensureCursorVisible();
     findCountLabel_->setText(QStringLiteral("%1 / %2").arg(findCurrentIndex_ + 1).arg(findTotalCount_));
 }
 
 void PreviewEditorPanel::findNext(bool forward) {
-    if (!isTextEditable()) {
+    TabEntry* tab = activeTab();
+    if (tab == nullptr || tab->mode != PreviewMode::Text) {
         return;
     }
     const QString needle = findEdit_->text();
@@ -884,7 +1381,7 @@ void PreviewEditorPanel::findNext(bool forward) {
     if (btnFindCase_->isChecked()) {
         flags |= QTextDocument::FindCaseSensitively;
     }
-    QTextDocument* doc = textEdit_->document();
+    QTextDocument* doc = tab->textEdit->document();
     QList<QTextCursor> matches;
     QTextCursor scan(doc);
     for (;;) {
@@ -899,13 +1396,13 @@ void PreviewEditorPanel::findNext(bool forward) {
     }
     findTotalCount_ = static_cast<int>(matches.size());
     if (findTotalCount_ == 0) {
-        textEdit_->setSearchHighlights({});
+        tab->textEdit->setSearchHighlights({});
         findCountLabel_->setText(tr("无匹配"));
         findCurrentIndex_ = -1;
         return;
     }
 
-    const int curPos = textEdit_->textCursor().selectionStart();
+    const int curPos = tab->textEdit->textCursor().selectionStart();
     if (findCurrentIndex_ < 0 || findCurrentIndex_ >= findTotalCount_) {
         findCurrentIndex_ = 0;
         for (int i = 0; i < findTotalCount_; ++i) {
@@ -928,9 +1425,9 @@ void PreviewEditorPanel::findNext(bool forward) {
         ex.format.setForeground(i == findCurrentIndex_ ? pal.findCurrentFg : pal.findAllFg);
         extras.push_back(ex);
     }
-    textEdit_->setSearchHighlights(extras);
-    textEdit_->setTextCursor(matches[findCurrentIndex_]);
-    textEdit_->ensureCursorVisible();
+    tab->textEdit->setSearchHighlights(extras);
+    tab->textEdit->setTextCursor(matches[findCurrentIndex_]);
+    tab->textEdit->ensureCursorVisible();
     findCountLabel_->setText(QStringLiteral("%1 / %2").arg(findCurrentIndex_ + 1).arg(findTotalCount_));
 }
 

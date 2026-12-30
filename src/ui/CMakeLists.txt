@@ -15,6 +15,8 @@ add_library(ssh_gui_fm_ui STATIC
     dialogs/connect_dialog.hpp
     dialogs/settings_dialog.cpp
     dialogs/settings_dialog.hpp
+    dialogs/tunnel_dialog.cpp
+    dialogs/tunnel_dialog.hpp
     models/remote_fs_model.cpp
     models/remote_fs_model.hpp
     models/remote_fs_proxy_model.cpp
@@ -37,6 +39,12 @@ add_library(ssh_gui_fm_ui STATIC
     preview_editor_panel.hpp
     site_sidebar.cpp
     site_sidebar.hpp
+    scp_transfer.cpp
+    scp_transfer.hpp
+    auto_updater.cpp
+    auto_updater.hpp
+    tunnel_manager.cpp
+    tunnel_manager.hpp
     terminal_launcher.cpp
     terminal_launcher.hpp
     transfer_queue_panel.cpp
@@ -51,6 +59,7 @@ target_link_libraries(ssh_gui_fm_ui PUBLIC
     Qt6::Gui
     Qt6::Widgets
     Qt6::Svg
+    Qt6::Network
     ssh_gui_fm::core)
 
 # T1.5 实机 Bug 修复：MainWindow 错误双通道（spdlog::error + 弹窗）需要 spdlog。

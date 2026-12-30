@@ -1,4 +1,5 @@
 #include "ui/code_editor.hpp"
+#include "ui/theme.hpp"
 
 #include <QFontDatabase>
 #include <QFontMetricsF>
@@ -118,16 +119,47 @@ void CodeEditor::setDarkTheme(bool dark) {
     lineNumberArea_->update();
 }
 
+void CodeEditor::setCustomSurfaceColors(const QColor& bg, const QColor& fg,
+                                        const QColor& accent) {
+    customBg_ = bg;
+    customFg_ = fg;
+    customAccent_ = accent;
+    applyThemePalette();
+    rebuildExtraSelections();
+    lineNumberArea_->update();
+}
+
+void CodeEditor::setBackgroundImage(const QString& imagePath, int opacityPercent) {
+    bgOpacity_ = std::clamp(opacityPercent, 0, 100);
+    bgPixmap_ = imagePath.trimmed().isEmpty() ? QPixmap() : QPixmap(imagePath.trimmed());
+    applyThemePalette();
+    viewport()->update();
+}
+
 void CodeEditor::applyThemePalette() {
     const EditorPalette& p = editorPalette(dark_);
-    // 使用高优先级对象级样式覆盖全局 QPlainTextEdit QSS，保证深/浅主题即时生效
+    const QColor bg = customBg_.isValid() ? customBg_ : p.background;
+    const QColor fg = customFg_.isValid() ? customFg_ : p.foreground;
+    const bool hasImg = !bgPixmap_.isNull() && bgOpacity_ > 0;
+    viewport()->setAutoFillBackground(!hasImg);
+    // 使用高优先级对象级样式覆盖全局 QPlainTextEdit QSS，保证深/浅/自定义主题即时生效
     setStyleSheet(QStringLiteral(
                       "QPlainTextEdit { background-color: %1; color: %2; "
                       "selection-background-color: %3; selection-color: %4; "
                       "border: none; padding: 0px; }")
-                      .arg(p.background.name(), p.foreground.name(),
+                      .arg(hasImg ? QStringLiteral("transparent") : bg.name(), fg.name(),
                            p.selectionBg.name(), p.selectionFg.name()));
     viewport()->update();
+}
+
+void CodeEditor::paintEvent(QPaintEvent* event) {
+    if (!bgPixmap_.isNull() && bgOpacity_ > 0) {
+        const EditorPalette& p = editorPalette(dark_);
+        const QColor bg = customBg_.isValid() ? customBg_ : p.background;
+        QPainter painter(viewport());
+        paintCoverBackground(painter, viewport()->rect(), bg, bgPixmap_, bgOpacity_);
+    }
+    QPlainTextEdit::paintEvent(event);
 }
 
 int CodeEditor::lineNumberAreaWidth() const {
@@ -214,7 +246,11 @@ void CodeEditor::rebuildExtraSelections() {
     // 1) 当前行高亮（最低层级）
     if (!isReadOnly()) {
         QTextEdit::ExtraSelection lineSel;
-        lineSel.format.setBackground(p.currentLineBg);
+        QColor curLine = p.currentLineBg;
+        if (!bgPixmap_.isNull() && bgOpacity_ > 0) {
+            curLine.setAlpha(dark_ ? 95 : 110);
+        }
+        lineSel.format.setBackground(curLine);
         lineSel.format.setProperty(QTextFormat::FullWidthSelection, true);
         lineSel.cursor = textCursor();
         lineSel.cursor.clearSelection();

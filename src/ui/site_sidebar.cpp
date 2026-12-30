@@ -1,11 +1,13 @@
 #include "ui/site_sidebar.hpp"
 #include "ui/icon_theme.hpp"
+#include "ui/theme.hpp"
 
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPushButton>
 #include <QStyle>
 #include <QTreeWidget>
@@ -113,6 +115,31 @@ void SiteSidebar::setupUi() {
 
 void SiteSidebar::reload() {
     reload(loadDefaultSshHosts());
+}
+
+void SiteSidebar::setBackgroundTheme(const QColor& baseColor, const QString& imagePath,
+                                     int opacityPercent) {
+    bgColor_ = baseColor;
+    bgOpacity_ = std::clamp(opacityPercent, 0, 100);
+    bgPixmap_ = imagePath.trimmed().isEmpty() ? QPixmap() : QPixmap(imagePath.trimmed());
+    const bool hasImg = !bgPixmap_.isNull() && bgOpacity_ > 0;
+    if (tree_ != nullptr) {
+        tree_->setStyleSheet(hasImg ? QStringLiteral("QTreeWidget { background: transparent; }")
+                                    : QString());
+        tree_->viewport()->setAutoFillBackground(!hasImg);
+    }
+    update();
+}
+
+void SiteSidebar::paintEvent(QPaintEvent* event) {
+    if (!bgPixmap_.isNull() && bgOpacity_ > 0) {
+        QPainter p(this);
+        paintCoverBackground(p, rect(),
+                             bgColor_.isValid() ? bgColor_ : palette().color(QPalette::Base),
+                             bgPixmap_, bgOpacity_);
+        return;
+    }
+    QWidget::paintEvent(event);
 }
 
 void SiteSidebar::reload(const std::vector<core::ssh::SshConfigHost>& sshHosts) {

@@ -14,7 +14,9 @@
 
 #include "ui/syntax_highlighter.hpp"
 
+#include <QColor>
 #include <QList>
+#include <QPixmap>
 #include <QPlainTextEdit>
 #include <QTextEdit>
 
@@ -36,6 +38,11 @@ public:
     void setDarkTheme(bool dark);
     bool isDarkTheme() const noexcept { return dark_; }
 
+    /// 设置自定义背景/文字/强调色（invalid QColor 则使用内置主题色）。
+    void setCustomSurfaceColors(const QColor& bg, const QColor& fg, const QColor& accent);
+    /// 设置编辑器背景图与不透明度（0..100%，空路径清除）。
+    void setBackgroundImage(const QString& imagePath, int opacityPercent);
+
     /// 独立设置查找高亮（与当前行/括号匹配高亮分层叠加，互不覆盖）。
     void setSearchHighlights(const QList<QTextEdit::ExtraSelection>& selections);
 
@@ -45,6 +52,7 @@ signals:
 protected:
     void resizeEvent(QResizeEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
+    void paintEvent(QPaintEvent* event) override;
 
 private:
     void applyThemePalette();
@@ -57,6 +65,11 @@ private:
     LineNumberArea* lineNumberArea_ = nullptr;
     SyntaxHighlighter* highlighter_ = nullptr;
     bool dark_ = false;
+    QColor customBg_;
+    QColor customFg_;
+    QColor customAccent_;
+    QPixmap bgPixmap_;
+    int bgOpacity_ = 0;
     QList<QTextEdit::ExtraSelection> searchSelections_;
 };
 

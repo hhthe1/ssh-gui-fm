@@ -2,7 +2,7 @@
 
 轻量、现代的 **SSH / SFTP 远程文件管理器与代码编辑器**——基于 **C++20 + Qt 6 Widgets + libssh** 原生构建。纯本地运行，无需在远程服务器安装任何 agent。
 
-- **当前版本**：`v0.1.0`
+- **当前版本**：`v0.2.0`
 - **当前平台**：Windows 10 / 11 x64（核心层 `src/core` 零 Qt 依赖，保留跨平台演进架构）
 - **许可证**：[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE) — **MIT + No Capture License (`MITNC-1.1`)**，见 [LICENSE](LICENSE)（允许商用、修改与分发；仅排除符合条款所列行为的 AI 实验室，并保留 EU 2019/790 Art. 4(3) TDM 权利）
 
@@ -16,15 +16,20 @@
 - **文件管理**
   - 左侧可折叠三标签整合栏：`站点管理` / `本地` / `远端`（含滑入/收起动画与内置 HiDPI SVG 矢量图标）
   - 双栏双向拖拽传输、异步 AIO 滑窗并发管道、传输队列进度与失败重试
+  - **可选传输引擎**：内置 `libssh SFTP` 异步滑窗（默认）与系统 `scp.exe`（OpenSSH），可在「文件 → 设置 → 常规」中随时切换，自动复用多跳凭据与实时进度
+  - **SSH 隧道管理**（「文件 → SSH 隧道...」）：基于已保存配置或 `~/.ssh/config` 创建本地（`-L`）/ 远程（`-R`）端口转发，启动自动创建、失败弹窗提示，支持 Win32 Job Object 整树回收与多开互斥保护
+  - **多开并发稳定**：SQLite WAL + 5s `busy_timeout`、隧道跨窗口互斥锁、副实例独立日志文件
+  - **GitHub 自动更新**（启动静默检查 /「帮助 → 检查更新...」）：语义化版本对比、带进度下载、可选 SHA-256 校验与自动重启覆盖安装
   - 精简双列视图（名称 80% / 大小 20%），完整元信息悬停显示
   - 远端右键 `zip` 压缩与 `unzip` / `tar` 解压、权限修改（`chmod`）、常用路径书签
   - 本地与远端即时筛选 + 递归检索（远端调用 `find`，本地使用 `QDirIterator`）
   - 退出后自动记住本地目录、左侧标签页及各站点的远端目录
-- **内置现代化代码编辑器与图片预览**
-  - 右侧面板支持直接打开与编辑本地/远端文本文件（`Ctrl+S` 保存，保留 UTF-8 BOM 与 CRLF/LF 行尾）
+- **内置现代化多标签代码编辑器与图片预览**
+  - 右侧面板支持 **VS Code 风格多标签页**同时打开多个本地/远端文件（拖拽排序、中键关闭、右键关闭其他/右侧/全部、`Ctrl+W` / `Ctrl+Tab`、自动去重聚焦、退出逐项确认未保存修改）
+  - 每个标签独立维护撤销/重做、光标、滚动、语法高亮与未保存状态（`Ctrl+S` 保存，保留 UTF-8 BOM 与 CRLF/LF 行尾）
   - 自动识别 23 种编程语言/配置格式（C/C++、Java、Python、JS/TS、Go、Rust、C#、Shell、PowerShell、CMake、JSON、YAML、TOML/INI、HTML/XML、CSS/QSS、SQL、Markdown 等）
   - 行号栏、当前行高亮、括号配对高亮、彩虹括号、智能缩进、`Ctrl+F` 查找高亮
-  - 浅色（One Light）与深色（One Dark）双主题一键切换并持久化
+  - **全局主题引擎**（「文件 → 设置 → 主题」）：浅色（One Light）/ 深色（One Dark）/ 自定义全局配色，覆盖整个软件界面；支持分别设置编辑窗口与侧边栏背景图及透明度、窗口整体透明度（即时应用/预览与持久化）
   - 图片阅览支持 PNG / JPG / GIF / BMP / WebP / ICO / TIFF / SVG，透明棋盘格衬底与缩放控制
 - **一键外部终端**
   - 工具栏一键打开外部终端（支持 PowerShell / Windows Terminal / CMD / Tabby / 自定义）
@@ -59,7 +64,7 @@ C:\Qt\6.11.3\msvc2022_64\bin\windeployqt.exe --release dist\ssh-gui-fm.exe
 
 ## 运行与发布包
 
-下载 GitHub Release 中的 `ssh-gui-fm-v0.1.0-win64.zip` 解压后，直接双击 `ssh-gui-fm.exe` 即可运行（请保持 `sshfm-askpass.exe` 与 DLL 文件在同一目录）。
+下载 GitHub Release 中的 `ssh-gui-fm-v0.2.0-win64.zip` 解压后，直接双击 `ssh-gui-fm.exe` 即可运行（请保持 `sshfm-askpass.exe` 与 DLL 文件在同一目录）。
 
 ## 安全说明
 

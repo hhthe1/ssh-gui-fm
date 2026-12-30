@@ -49,6 +49,19 @@ struct RemoteBookmark {
     std::string remotePath;   // 原始远程路径
 };
 
+/// 本地持久化 SSH 端口转发隧道（-L / -R）
+struct SshTunnel {
+    int id = 0;
+    std::string name;                  // 展示名（空则自动生成）
+    std::string profileName;           // 已保存站点名，或 "alias:<sshAlias>"
+    bool isReverse = false;            // false = 本地转发(-L)；true = 远程转发(-R)
+    std::string bindHost = "127.0.0.1";
+    int localPort = 0;
+    std::string remoteHost = "127.0.0.1";
+    int remotePort = 0;
+    bool autoStart = true;             // 启动程序时自动创建
+};
+
 struct StoreResult {
     bool ok = false;
     std::string errorText;
@@ -97,6 +110,14 @@ public:
 
     /// 按 id 删除书签。
     StoreResult removeBookmarkById(int id, std::string& errorText);
+
+    // ---- SSH 隧道持久化 ----
+    /// 新建（id==0）或更新（id>0）隧道配置。成功回填 t.id。
+    StoreResult saveTunnel(SshTunnel& t, std::string& errorText);
+    /// 查询全部隧道配置（id 升序）。
+    bool loadAllTunnels(std::vector<SshTunnel>& out, std::string& errorText) const;
+    /// 按 id 删除隧道配置。
+    StoreResult removeTunnelById(int id, std::string& errorText);
 
 private:
     std::string dbPath_;

@@ -12,6 +12,8 @@
 // ============================================================================
 
 #include <QByteArray>
+#include <QColor>
+#include <QPixmap>
 #include <QStringList>
 #include <QWidget>
 
@@ -40,6 +42,9 @@ public:
     /// 返回选中的本地文件/文件夹绝对路径（去重第 0 列）。
     QStringList selectedPaths() const;
 
+    /// 设置面板背景图与不透明度（0..100%，空路径清除）。
+    void setBackgroundTheme(const QColor& baseColor, const QString& imagePath, int opacityPercent);
+
     /// 测试访问器
     QTreeView* viewForTest() const noexcept { return view_; }
     QLineEdit* pathEditForTest() const noexcept { return pathEdit_; }
@@ -49,6 +54,9 @@ signals:
     void fileActivated(const QString& localPath);
     void uploadRequested(const QStringList& localPaths);
     void remoteItemsDropped(const QByteArray& mimePayload, const QString& targetLocalDir);
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
 
 private:
     void setupUi();
@@ -70,6 +78,9 @@ private:
     QPushButton* btnUp_ = nullptr;
     QPushButton* btnRefresh_ = nullptr;
     QString currentPath_;
+    QColor bgColor_;
+    QPixmap bgPixmap_;
+    int bgOpacity_ = 0;
 };
 
 } // namespace sshfm::ui

@@ -191,6 +191,8 @@ QString ensureAskpassHelperScript() {
     return {};
 }
 
+} // namespace
+
 QString resolveAskpassExecutable() {
     const QString appDir = QCoreApplication::applicationDirPath();
     if (!appDir.isEmpty()) {
@@ -207,6 +209,8 @@ QString encodeUtf8Base64(const std::string& text) {
     return QString::fromLatin1(
         QByteArray(text.data(), static_cast<qsizetype>(text.size())).toBase64());
 }
+
+namespace {
 
 QString buildSshPowerShellScript(const ConnectParams& params, const QString& remoteDir) {
     QString sshExe = QStandardPaths::findExecutable(QStringLiteral("ssh.exe"));

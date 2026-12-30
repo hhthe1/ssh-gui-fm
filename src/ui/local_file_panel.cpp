@@ -17,6 +17,7 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QMimeData>
+#include <QPainter>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QStandardPaths>
@@ -30,6 +31,7 @@
 
 #include "ui/icon_theme.hpp"
 #include "ui/models/remote_fs_model.hpp"
+#include "ui/theme.hpp"
 
 namespace sshfm::ui {
 
@@ -525,6 +527,31 @@ QStringList LocalFilePanel::selectedPaths() const {
         }
     }
     return result;
+}
+
+void LocalFilePanel::setBackgroundTheme(const QColor& baseColor, const QString& imagePath,
+                                        int opacityPercent) {
+    bgColor_ = baseColor;
+    bgOpacity_ = std::clamp(opacityPercent, 0, 100);
+    bgPixmap_ = imagePath.trimmed().isEmpty() ? QPixmap() : QPixmap(imagePath.trimmed());
+    const bool hasImg = !bgPixmap_.isNull() && bgOpacity_ > 0;
+    if (view_ != nullptr) {
+        view_->setStyleSheet(hasImg ? QStringLiteral("QTreeView { background: transparent; }")
+                                    : QString());
+        view_->viewport()->setAutoFillBackground(!hasImg);
+    }
+    update();
+}
+
+void LocalFilePanel::paintEvent(QPaintEvent* event) {
+    if (!bgPixmap_.isNull() && bgOpacity_ > 0) {
+        QPainter p(this);
+        paintCoverBackground(p, rect(),
+                             bgColor_.isValid() ? bgColor_ : palette().color(QPalette::Base),
+                             bgPixmap_, bgOpacity_);
+        return;
+    }
+    QWidget::paintEvent(event);
 }
 
 void LocalFilePanel::onActivated(const QModelIndex& index) {

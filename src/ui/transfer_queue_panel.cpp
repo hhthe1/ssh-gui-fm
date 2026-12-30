@@ -189,8 +189,14 @@ void TransferQueuePanel::updateProgress(int jobId, std::uint64_t transferred) {
         r->state == JobState::Cancelled) {
         return;  // 终态不再更新
     }
-    r->state = JobState::Running;
+    if (r->state != JobState::Running) {
+        r->state = JobState::Running;
+        r->statusLabel->setText(stateText(JobState::Running));
+    }
     if (r->totalBytes > 0) {
+        if (r->bar->maximum() != 1000) {
+            r->bar->setRange(0, 1000);
+        }
         const int permille = static_cast<int>(
             std::min<std::uint64_t>(1000, transferred * 1000 / r->totalBytes));
         r->bar->setValue(permille);
@@ -199,7 +205,6 @@ void TransferQueuePanel::updateProgress(int jobId, std::uint64_t transferred) {
     } else {
         r->bytesLabel->setText(formatBytes(transferred));
     }
-    r->statusLabel->setText(stateText(JobState::Running));
 }
 
 void TransferQueuePanel::setJobState(int jobId, JobState state, const QString& detail) {
@@ -221,7 +226,11 @@ void TransferQueuePanel::setJobState(int jobId, JobState state, const QString& d
         text += detail;
     }
     r->statusLabel->setText(text);
-    if (state == JobState::Done) {
+    if (state == JobState::Running) {
+        if (r->totalBytes == 0 || r->bar->value() == 0) {
+            r->bar->setRange(0, 0);  // 尚无字节进度时显示忙碌动画（如 SCP 握手/目录传输）
+        }
+    } else if (state == JobState::Done) {
         r->bar->setRange(0, 1000);  // 从忙碌指示（totalBytes==0：目录/0 字节）切回满格
         r->bar->setValue(1000);
         if (r->totalBytes > 0) {

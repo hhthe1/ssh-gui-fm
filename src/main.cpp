@@ -1,7 +1,15 @@
 #include <QApplication>
+#include <QCoreApplication>
 #include <QDir>
 #include <QStandardPaths>
 #include <QTimer>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 #include <spdlog/sinks/rotating_file_sink.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
@@ -26,8 +34,16 @@ void initLogging() {
     const QString logDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     try {
         QDir().mkpath(logDir);
+        QString logName = QStringLiteral("ssh-gui-fm.log");
+#ifdef _WIN32
+        // 多开时副实例使用独立日志文件，避免 Windows 下 rotating_file_sink 轮转锁冲突
+        static HANDLE s_logMutex = CreateMutexW(nullptr, FALSE, L"Local\\ssh-gui-fm-primary-log");
+        if (s_logMutex != nullptr && WaitForSingleObject(s_logMutex, 0) == WAIT_TIMEOUT) {
+            logName = QStringLiteral("ssh-gui-fm-%1.log").arg(QCoreApplication::applicationPid());
+        }
+#endif
         sinks.push_back(std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
-            QDir(logDir).filePath("ssh-gui-fm.log").toStdString(), 1024 * 1024, 3));
+            QDir(logDir).filePath(logName).toStdString(), 1024 * 1024, 3));
     } catch (const spdlog::spdlog_ex&) {
         // 日志目录不可用（如受限冒烟环境）时仅保留控制台输出
     }
