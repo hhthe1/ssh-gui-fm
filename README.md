@@ -1,5 +1,7 @@
 # ssh-gui-fm
 
+**简体中文** | [English](README.en.md)
+
 轻量、现代的 **SSH / SFTP 远程文件管理器与代码编辑器**——基于 **C++20 + Qt 6 Widgets + libssh** 原生构建。纯本地运行，无需在远程服务器安装任何 agent。
 
 - **当前版本**：`v0.3.0`
