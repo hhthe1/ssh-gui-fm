@@ -474,3 +474,16 @@
 - **构建**：`tools\build.ps1 -NoSmoke` → **`BUILD OK`**（**0 `/W4` 与链接告警**）。
 - **同步与冒烟**：已同步至 `dist\` 与 `<RELEASE_DIR>\`（`ssh-gui-fm.exe` `1,754,112 B`，SHA-256 `2BDD529AA875E1BF0E61585EEB73053DC33ADFF2B4D9221BF861773DF050D09B`）；冒烟测试 `SSH_GUI_FM_SMOKE=1` → **`exit 0`**。
 - **发布**：已升版至 `v0.4.0` 并打包便携版 `.zip` 与 Inno Setup 安装包 `.exe`。
+
+## 17. 自动续连（定期存活探测 + 意外断线自动重连）
+
+- **配置持久化（`src/ui/session_controller.{hpp,cpp}`）**：新增 `AutoReconnectSettings`（默认启用，探测间隔 `15` 秒，范围 `5–300` 秒），读写 `app_settings` 键 `auto_reconnect_enabled` / `auto_reconnect_interval_sec`。
+- **双层存活探测（`SessionController::probeConnectionAsync`）**：
+  - 优先检查底层 `SessionThread::isRunning()`，即时捕获 `dopoll` 遭遇 `SSH_ERROR` 后的线程退出；
+  - 在 `Control` 队列检查 `ssh_is_connected()` 与 `ssh_send_ignore()`；空闲时（无传输/加载在飞）额外执行一次轻量 `sftp_stat(".")` 双向往返，仅将传输层/致命错误（`!ssh_is_connected` / `SSH_FATAL` / `SSH_FX_CONNECTION_LOST` / `SSH_FX_NO_CONNECTION` / `SSH_FX_EOF`）判定为断线，避免权限拒绝等服务端应答误触发重连。
+- **重连状态机（`src/ui/main_window.{hpp,cpp}`）**：
+  - 意外断线后保留当前远端目录与连接参数快照（含运行期捕获的多级跳板凭据），先清理旧会话并在 500ms 后发起首次自动重连，失败则按设定间隔继续重试，重连成功后自动恢复原远端目录；
+  - 手动断开 / 点击「停止连接」/ 关闭窗口均明确置位停止重连；自动重连期间遇到网络错误仅更新状态栏与日志（避免弹窗轰炸），遇到 `CHANGED` / `MITM` / 主机密钥异常或用户取消则立即停止自动重连并弹窗告警。
+- **设置页与多语言（`src/ui/dialogs/settings_dialog.{hpp,cpp}`、`src/ui/i18n/sshfm_en_US.{ts,qm}`）**：在「文件 → 设置 → 常规」新增「自动续连」开关与秒数输入框（支持「应用」即时生效与取消回滚）；`lrelease` 613 / 613 条全部完成。
+- **验证与部署**：`tools\build.ps1 -NoSmoke` → `BUILD_EXIT=0`、`WARN_COUNT=0`；已同步至 `dist\`（`ssh-gui-fm.exe` `1,777,664 B`，SHA-256 `476AAD6205E6742EA7040CBDBECC1B3DF8DC8C54392AEB6F1858B7C76B942935`）；冒烟测试 `SSH_GUI_FM_SMOKE=1` → **`exit 0`**。
+- **发布**：已升版至 `v0.5.0` 并打包便携版 `.zip` 与 Inno Setup 安装包 `.exe`。

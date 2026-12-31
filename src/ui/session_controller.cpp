@@ -1,5 +1,6 @@
 #include "ui/session_controller.hpp"
 
+#include <QCoreApplication>
 #include <QMetaObject>
 #include <QPointer>
 #include <QString>
@@ -9,9 +10,60 @@
 #include <thread>
 #include <utility>
 
+#include "core/profile/profile_store.hpp"
 #include "core/ssh/ssh_config.hpp"
 
+#include <libssh/sftp.h>
+
+#include <algorithm>
+
 namespace sshfm::ui {
+
+namespace {
+constexpr const char* kKeyAutoReconnectEnabled = "auto_reconnect_enabled";
+constexpr const char* kKeyAutoReconnectInterval = "auto_reconnect_interval_sec";
+} // namespace
+
+AutoReconnectSettings loadAutoReconnectSettings(const core::profile::ProfileStore* store) {
+    AutoReconnectSettings s;
+    if (store == nullptr) {
+        return s;
+    }
+    std::string err;
+    const std::string en = store->getSetting(kKeyAutoReconnectEnabled, err);
+    if (!en.empty()) {
+        s.enabled = (en != "0" && en != "false" && en != "False");
+    }
+    const std::string iv = store->getSetting(kKeyAutoReconnectInterval, err);
+    if (!iv.empty()) {
+        bool ok = false;
+        const int parsed = QString::fromStdString(iv).toInt(&ok);
+        if (ok) {
+            s.intervalSec = std::clamp(parsed, 5, 300);
+        }
+    }
+    return s;
+}
+
+bool saveAutoReconnectSettings(core::profile::ProfileStore* store,
+                               const AutoReconnectSettings& settings,
+                               QString& errorOut) {
+    if (store == nullptr) {
+        errorOut = QCoreApplication::translate("sshfm::ui", "配置数据库不可用");
+        return false;
+    }
+    const int clamped = std::clamp(settings.intervalSec, 5, 300);
+    std::string err;
+    if (!store->setSetting(kKeyAutoReconnectEnabled, settings.enabled ? "1" : "0", err).ok) {
+        errorOut = QString::fromStdString(err);
+        return false;
+    }
+    if (!store->setSetting(kKeyAutoReconnectInterval, std::to_string(clamped), err).ok) {
+        errorOut = QString::fromStdString(err);
+        return false;
+    }
+    return true;
+}
 
 using core::sftp::SftpClient;
 using core::ssh::ConnectResult;
@@ -237,6 +289,82 @@ void SessionController::onConnectFinished(std::uint64_t generation, ConnectResul
     createSftpClientAsync([](TaskStatus) {});
 }
 
+bool SessionController::isSessionThreadAlive() const noexcept {
+    return thread_ != nullptr && thread_->isRunning();
+}
+
+void SessionController::probeConnectionAsync(
+    bool deepSftpProbe, std::function<void(bool alive, QString reason)> onDone) {
+    if (state_ != ConnState::Connected) {
+        return;
+    }
+    if (thread_ == nullptr || !thread_->isRunning() || !connectResult_.session) {
+        onDone(false, tr("会话线程已退出"));
+        return;
+    }
+    if (probeInFlight_) {
+        return;
+    }
+    probeInFlight_ = true;
+    const std::uint64_t generation = connectGeneration_;
+    auto* self = this;
+    thread_->post(
+        core::ssh::TaskPriority::Control,
+        [self, generation, deepSftpProbe, onDone](core::ssh::SessionContext& ctx) {
+            bool alive = true;
+            std::string reason;
+            if (ctx.session() == nullptr || ssh_is_connected(ctx.session()) == 0) {
+                alive = false;
+                reason = "ssh_is_connected returned false";
+            } else {
+                const int rc = ssh_send_ignore(ctx.session(), "");
+                if (rc == SSH_ERROR) {
+                    alive = false;
+                    const char* msg = ssh_get_error(ctx.session());
+                    reason = (msg != nullptr && msg[0] != '\0') ? msg : "ssh_send_ignore failed";
+                } else if (deepSftpProbe && self->sftpClient_ != nullptr) {
+                    (void)ctx.runBlocking([&] {
+                        sftp_attributes attr = sftp_stat(self->sftpClient_->get(), ".");
+                        if (attr != nullptr) {
+                            sftp_attributes_free(attr);
+                            return TaskStatus::success();
+                        }
+                        const int sftpErr = sftp_get_error(self->sftpClient_->get());
+                        const bool fatal =
+                            (ssh_is_connected(ctx.session()) == 0) ||
+                            (ssh_get_error_code(ctx.session()) == SSH_FATAL) ||
+                            (sftpErr == SSH_FX_CONNECTION_LOST) ||
+                            (sftpErr == SSH_FX_NO_CONNECTION) ||
+                            (sftpErr == SSH_FX_EOF);
+                        if (fatal) {
+                            alive = false;
+                            const char* msg = ssh_get_error(ctx.session());
+                            reason = (msg != nullptr && msg[0] != '\0')
+                                         ? msg
+                                         : core::sftp::sftpErrorText(self->sftpClient_->get());
+                        }
+                        return TaskStatus::success();
+                    });
+                }
+            }
+            const QString reasonQ = QString::fromStdString(reason);
+            QMetaObject::invokeMethod(
+                self,
+                [self, generation, alive, reasonQ, onDone] {
+                    if (generation != self->connectGeneration_) {
+                        return;
+                    }
+                    self->probeInFlight_ = false;
+                    if (self->state_ != ConnState::Connected) {
+                        return;
+                    }
+                    onDone(alive, reasonQ);
+                },
+                Qt::QueuedConnection);
+            return TaskStatus::success();
+        });
+}
+
 void SessionController::createSftpClientAsync(std::function<void(TaskStatus)> onDone) {
     if (thread_ == nullptr || !connectResult_.session) {
         onDone(TaskStatus::error(0, "session not adopted"));
@@ -315,6 +443,7 @@ void SessionController::enterDisconnected() {
     thread_.reset();
 
     state_ = ConnState::Disconnected;
+    probeInFlight_ = false;
     connectedSnapshot_.clear();
     lastParams_ = {};
 }

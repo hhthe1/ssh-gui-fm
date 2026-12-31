@@ -55,6 +55,7 @@ class QPropertyAnimation;
 class QPushButton;
 class QSplitter;
 class QTabWidget;
+class QTimer;
 class QUrl;
 class QScrollArea;
 class QToolButton;
@@ -74,6 +75,7 @@ class TunnelManager;
 class RemoteFsModel;
 class RemoteFsProxyModel;
 class SessionController;
+struct AutoReconnectSettings;
 struct ConnectParams;
 struct ThemeSettings;
 
@@ -179,6 +181,11 @@ private:
     void exportConfigBackup();
     void importConfigBackup();
     void applyGlobalTheme(const ThemeSettings& theme);
+    void applyAutoReconnectSettings(const AutoReconnectSettings& settings);
+    void resetAutoReconnectState();
+    void onReconnectTimerTick();
+    void handleUnexpectedDisconnect(const QString& reason);
+    void attemptAutoReconnect();
 
     // ---- T1.6 传输（上传/下载 + 传输队列面板 + 拖拽）----
     void actUploadFile();
@@ -286,6 +293,18 @@ private:
     // ---- 隧道管理 & 自动更新 ----
     TunnelManager* tunnelManager_ = nullptr;
     AutoUpdater* autoUpdater_ = nullptr;
+
+    // ---- 自动续连（定期探测 + 意外断线自动重连）----
+    QTimer* reconnectTimer_ = nullptr;
+    bool autoReconnectEnabled_ = true;
+    int autoReconnectIntervalSec_ = 15;
+    bool manualDisconnect_ = false;
+    bool autoReconnectPending_ = false;
+    bool autoReconnectingAttempt_ = false;
+    int reconnectAttempts_ = 0;
+    std::unique_ptr<ConnectParams> lastConnectParams_;
+    QString lastConnectProfileName_;
+    std::string lastKnownRemoteDir_;
 
     QAction* actConnect_ = nullptr;
     QAction* actCancelConnect_ = nullptr;

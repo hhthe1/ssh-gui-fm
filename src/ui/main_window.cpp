@@ -225,12 +225,15 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
     tunnelManager_ = new TunnelManager(profileStore_.get(), &winCredStore_, this);
     autoUpdater_ = new AutoUpdater(this, this);
+    reconnectTimer_ = new QTimer(this);
+    connect(reconnectTimer_, &QTimer::timeout, this, &MainWindow::onReconnectTimerTick);
 
     setupUi();
     restoreLocalFolder();
     setupActions();
     setupConnections();
     applyGlobalTheme(loadThemeSettings(profileStore_.get()));
+    applyAutoReconnectSettings(loadAutoReconnectSettings(profileStore_.get()));
     rebuildBreadcrumb();  // 初始：根 "/"
     updateActionStates();
 
@@ -793,6 +796,7 @@ void MainWindow::openConnectDialogWithSelection(const QString& profileName,
         }
     }
     loadJumpHopSecrets(resolved);
+    resetAutoReconnectState();
     controller_->connectToHost(resolved);  // 异步；TOFU/认证弹窗经 QtAuthBridge 弹主线程
 }
 
@@ -832,6 +836,7 @@ void MainWindow::connectToProfile(const QString& profileName) {
     loadJumpHopSecrets(params);
     activeProfileName_ = profileName;
     statusBar()->showMessage(tr("正在连接站点：%1...").arg(profileName));
+    resetAutoReconnectState();
     controller_->connectToHost(params);
 }
 
@@ -877,6 +882,7 @@ void MainWindow::connectToSshHost(const QString& alias) {
     loadJumpHopSecrets(params);
     activeProfileName_.clear();
     statusBar()->showMessage(tr("正在连接 %1...").arg(alias));
+    resetAutoReconnectState();
     controller_->connectToHost(params);
 }
 
@@ -927,16 +933,141 @@ void MainWindow::tryAutoConnect() {
     spdlog::info("[ui] 启动自动连接配置: {} ({}@{}:{})", name, p.username, p.host, p.port);
     activeProfileName_ = QString::fromStdString(name);
     statusBar()->showMessage(tr("正在自动连接：%1...").arg(QString::fromStdString(name)));
+    resetAutoReconnectState();
     controller_->connectToHost(params);
 }
 
-void MainWindow::onDisconnectRequested() { controller_->disconnectSession(); }
+void MainWindow::onDisconnectRequested() {
+    manualDisconnect_ = true;
+    autoReconnectPending_ = false;
+    autoReconnectingAttempt_ = false;
+    reconnectAttempts_ = 0;
+    lastKnownRemoteDir_.clear();
+    controller_->disconnectSession();
+}
+
+void MainWindow::applyAutoReconnectSettings(const AutoReconnectSettings& settings) {
+    autoReconnectEnabled_ = settings.enabled;
+    autoReconnectIntervalSec_ = std::clamp(settings.intervalSec, 5, 300);
+    if (reconnectTimer_ == nullptr) {
+        return;
+    }
+    reconnectTimer_->setInterval(autoReconnectIntervalSec_ * 1000);
+    if (autoReconnectEnabled_ && !qEnvironmentVariableIsSet("SSH_GUI_FM_SMOKE")) {
+        reconnectTimer_->start();
+    } else {
+        reconnectTimer_->stop();
+        if (!autoReconnectEnabled_) {
+            autoReconnectPending_ = false;
+            autoReconnectingAttempt_ = false;
+        }
+    }
+}
+
+void MainWindow::resetAutoReconnectState() {
+    manualDisconnect_ = false;
+    autoReconnectPending_ = false;
+    autoReconnectingAttempt_ = false;
+    reconnectAttempts_ = 0;
+    lastKnownRemoteDir_.clear();
+}
+
+void MainWindow::onReconnectTimerTick() {
+    if (!autoReconnectEnabled_ || manualDisconnect_ || simulatedConnected_ ||
+        controller_ == nullptr) {
+        return;
+    }
+    const ConnState st = controller_->state();
+    if (st == ConnState::Connected) {
+        if (!controller_->isSessionThreadAlive()) {
+            handleUnexpectedDisconnect(tr("会话线程已意外退出"));
+            return;
+        }
+        const bool deepProbe =
+            (activeTransferCount_ == 0 && !loading_ && controller_->isSftpReady());
+        QPointer<MainWindow> self(this);
+        controller_->probeConnectionAsync(deepProbe, [self](bool alive, QString reason) {
+            if (self.isNull() || alive) {
+                return;
+            }
+            self->handleUnexpectedDisconnect(reason);
+        });
+    } else if (st == ConnState::Disconnected && autoReconnectPending_ &&
+               lastConnectParams_ != nullptr) {
+        attemptAutoReconnect();
+    }
+}
+
+void MainWindow::handleUnexpectedDisconnect(const QString& reason) {
+    if (!autoReconnectEnabled_ || manualDisconnect_ || controller_ == nullptr ||
+        controller_->state() != ConnState::Connected) {
+        return;
+    }
+    const std::string curDir = model_ != nullptr ? model_->currentPathRaw() : std::string();
+    if (!curDir.empty()) {
+        lastKnownRemoteDir_ = curDir;
+    }
+    saveWorkspaceFolders();
+
+    const ConnectParams p = controller_->connectedParams();
+    if (!p.host.empty() && !p.username.empty()) {
+        lastConnectParams_ = std::make_unique<ConnectParams>(p);
+        lastConnectProfileName_ = activeProfileName_;
+    }
+    autoReconnectPending_ = (lastConnectParams_ != nullptr && !lastConnectParams_->host.empty() &&
+                             !lastConnectParams_->username.empty());
+    autoReconnectingAttempt_ = false;
+    reconnectAttempts_ = 0;
+
+    spdlog::warn("[reconnect] 检测到连接断开 ({})，准备自动重连...", reason.toStdString());
+    controller_->disconnectSession();
+
+    if (autoReconnectPending_) {
+        stateLabel_->setText(tr("连接已断开，即将自动重连..."));
+        statusBar()->showMessage(
+            tr("检测到连接断开（%1），正在准备自动重连...").arg(reason), 5000);
+        QPointer<MainWindow> self(this);
+        QTimer::singleShot(500, this, [self] {
+            if (!self.isNull() && self->autoReconnectEnabled_ && !self->manualDisconnect_ &&
+                self->autoReconnectPending_ &&
+                self->controller_->state() == ConnState::Disconnected) {
+                self->attemptAutoReconnect();
+            }
+        });
+    }
+}
+
+void MainWindow::attemptAutoReconnect() {
+    if (!autoReconnectEnabled_ || manualDisconnect_ || !autoReconnectPending_ ||
+        lastConnectParams_ == nullptr || controller_ == nullptr ||
+        controller_->state() != ConnState::Disconnected) {
+        return;
+    }
+    autoReconnectingAttempt_ = true;
+    ++reconnectAttempts_;
+    activeProfileName_ = lastConnectProfileName_;
+    stateLabel_->setText(tr("正在自动重连... (第 %1 次)").arg(reconnectAttempts_));
+    statusBar()->showMessage(tr("正在自动重连 %1@%2（第 %3 次）...")
+                                 .arg(QString::fromStdString(lastConnectParams_->username),
+                                      QString::fromStdString(lastConnectParams_->host))
+                                 .arg(reconnectAttempts_),
+                             5000);
+    spdlog::info("[reconnect] 发起第 {} 次自动重连: {}@{}:{}", reconnectAttempts_,
+                 lastConnectParams_->username, lastConnectParams_->host,
+                 lastConnectParams_->port);
+    controller_->connectToHost(*lastConnectParams_);
+}
 
 void MainWindow::onConnectionStateChanged() {
     const ConnState st = controller_->state();
     switch (st) {
     case ConnState::Disconnected:
-        stateLabel_->setText(tr("未连接"));
+        if (autoReconnectPending_) {
+            stateLabel_->setText(
+                tr("连接已断开，%1 秒后自动重连...").arg(autoReconnectIntervalSec_));
+        } else {
+            stateLabel_->setText(tr("未连接"));
+        }
         // 断开竞态防护：在飞任务的回投事件可能被丢弃（cancelled）或晚到——
         // 复位 loading_ 并清空视图，防过期结果复活已断开的目录。
         loading_ = false;
@@ -963,8 +1094,23 @@ void MainWindow::onConnectionStateChanged() {
         break;
     case ConnState::Connected: {
         stateLabel_->setText(controller_->connectedDescription());
+        const bool wasReconnect = autoReconnectingAttempt_ || reconnectAttempts_ > 0;
         // 连接成功后把密码安全持久化至 Windows 凭据管理器（下次自动登录 + 外部终端自动填充）
         const ConnectParams& p = controller_->connectedParams();
+        if (!p.host.empty() && !p.username.empty()) {
+            lastConnectParams_ = std::make_unique<ConnectParams>(p);
+            lastConnectProfileName_ = activeProfileName_;
+        }
+        manualDisconnect_ = false;
+        autoReconnectPending_ = false;
+        autoReconnectingAttempt_ = false;
+        reconnectAttempts_ = 0;
+        if (wasReconnect) {
+            statusBar()->showMessage(tr("已自动重新连接：%1").arg(controller_->connectedDescription()),
+                                     5000);
+            spdlog::info("[reconnect] 自动重连成功: {}",
+                         controller_->connectedDescription().toStdString());
+        }
         if (!p.password.empty()) {
             const std::string credKey = currentCredentialKey();
             if (!credKey.empty()) {
@@ -1110,8 +1256,9 @@ void MainWindow::onSftpReady() {
     if (leftTabs_ != nullptr && remotePanel_ != nullptr) {
         leftTabs_->setCurrentWidget(remotePanel_);
     }
-    std::string savedRemote;
-    if (profileStore_ != nullptr) {
+    std::string savedRemote = lastKnownRemoteDir_;
+    lastKnownRemoteDir_.clear();
+    if (savedRemote.empty() && profileStore_ != nullptr) {
         const std::string key = currentRemoteDirSettingKey();
         if (!key.empty()) {
             std::string err;
@@ -1146,6 +1293,32 @@ void MainWindow::onSftpReady() {
 }
 
 void MainWindow::onSessionError(const QString& message) {
+    // 若在自动重连中遭遇主机密钥变更/MITM 警告或用户取消，立即停止自动重连并弹窗提示
+    if (autoReconnectingAttempt_) {
+        const bool securityOrCancel =
+            message.contains(QLatin1String("CHANGED"), Qt::CaseInsensitive) ||
+            message.contains(QLatin1String("MITM"), Qt::CaseInsensitive) ||
+            message.contains(QStringLiteral("主机密钥")) ||
+            message.contains(QLatin1String("HostKey"), Qt::CaseInsensitive) ||
+            message.contains(QStringLiteral("取消")) ||
+            message.contains(QLatin1String("cancel"), Qt::CaseInsensitive);
+        autoReconnectingAttempt_ = false;
+        if (!securityOrCancel && autoReconnectEnabled_ && autoReconnectPending_) {
+            spdlog::warn("[reconnect] 自动重连第 {} 次失败: {}", reconnectAttempts_,
+                         message.toStdString());
+            stateLabel_->setText(tr("自动重连失败（第 %1 次），%2 秒后重试")
+                                     .arg(reconnectAttempts_)
+                                     .arg(autoReconnectIntervalSec_));
+            statusBar()->showMessage(
+                tr("自动重连失败（%1），%2 秒后重试")
+                    .arg(message)
+                    .arg(autoReconnectIntervalSec_),
+                5000);
+            return;
+        }
+        autoReconnectPending_ = false;
+        manualDisconnect_ = true;
+    }
     // 双通道（T1.5 实机 Bug 修复）：日志留痕 + 模态弹窗明示——
     // Disconnected 分支会把状态栏覆盖为「未连接」，失败原因禁止仅写状态栏。
     spdlog::error("[ui] 连接/会话错误: {}", message.toStdString());
@@ -2070,6 +2243,12 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     if (previewPanel_ != nullptr && !previewPanel_->confirmDiscardAllIfDirty(this)) {
         event->ignore();
         return;
+    }
+    manualDisconnect_ = true;
+    autoReconnectPending_ = false;
+    autoReconnectingAttempt_ = false;
+    if (reconnectTimer_ != nullptr) {
+        reconnectTimer_->stop();
     }
     saveWorkspaceFolders();
     if (tunnelManager_ != nullptr) {
@@ -3242,17 +3421,22 @@ void MainWindow::openSettingsDialog() {
     const TerminalSettings current = loadTerminalSettings(profileStore_.get());
     const TransferMode currentMode = loadTransferMode(profileStore_.get());
     const ThemeSettings currentTheme = loadThemeSettings(profileStore_.get());
+    const AutoReconnectSettings currentReconnect = loadAutoReconnectSettings(profileStore_.get());
     const UiLanguage prevLang = currentTheme.language;
-    SettingsDialog dialog(current, currentMode, currentTheme, controller_->connectedParams(), this);
+    SettingsDialog dialog(current, currentMode, currentTheme, currentReconnect,
+                          controller_->connectedParams(), this);
     bool appliedLangChanged = false;
     connect(&dialog, &SettingsDialog::applyRequested, this,
             [this, prevLang, &appliedLangChanged](
-                const TerminalSettings& term, TransferMode mode, const ThemeSettings& theme) {
+                const TerminalSettings& term, TransferMode mode, const ThemeSettings& theme,
+                const AutoReconnectSettings& reconnect) {
                 QString err;
                 if (saveTerminalSettings(profileStore_.get(), term, err) &&
                     saveTransferMode(profileStore_.get(), mode, err) &&
-                    saveThemeSettings(profileStore_.get(), theme, err)) {
+                    saveThemeSettings(profileStore_.get(), theme, err) &&
+                    saveAutoReconnectSettings(profileStore_.get(), reconnect, err)) {
                     applyGlobalTheme(theme);
+                    applyAutoReconnectSettings(reconnect);
                     if (theme.language != prevLang) {
                         appliedLangChanged = true;
                         if (auto* app = qobject_cast<QApplication*>(QApplication::instance())) {
@@ -3267,6 +3451,7 @@ void MainWindow::openSettingsDialog() {
     if (dialog.exec() != QDialog::Accepted) {
         // 若用户点过「应用」后点取消，保持已保存状态
         applyGlobalTheme(loadThemeSettings(profileStore_.get()));
+        applyAutoReconnectSettings(loadAutoReconnectSettings(profileStore_.get()));
         if (appliedLangChanged) {
             if (auto* app = qobject_cast<QApplication*>(QApplication::instance())) {
                 applyAppLanguage(*app, loadUiLanguage(profileStore_.get()));
@@ -3287,7 +3472,12 @@ void MainWindow::openSettingsDialog() {
         QMessageBox::warning(this, tr("保存设置失败"), err);
         return;
     }
+    if (!saveAutoReconnectSettings(profileStore_.get(), dialog.autoReconnectSettings(), err)) {
+        QMessageBox::warning(this, tr("保存设置失败"), err);
+        return;
+    }
     applyGlobalTheme(dialog.themeSettings());
+    applyAutoReconnectSettings(dialog.autoReconnectSettings());
     statusBar()->showMessage(
         tr("已保存设置：%1 · 传输：%2 · 主题：%3")
             .arg(terminalPresetDisplayName(dialog.settings().preset),

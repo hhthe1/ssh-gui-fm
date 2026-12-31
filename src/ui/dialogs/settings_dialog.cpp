@@ -1,5 +1,6 @@
 #include "ui/dialogs/settings_dialog.hpp"
 
+#include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -11,8 +12,11 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSlider>
+#include <QSpinBox>
 #include <QTabWidget>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 namespace sshfm::ui {
 
@@ -34,6 +38,7 @@ void styleColorButton(QPushButton* btn, const QString& hex) {
 SettingsDialog::SettingsDialog(const TerminalSettings& initial,
                                TransferMode initialTransferMode,
                                const ThemeSettings& initialTheme,
+                               const AutoReconnectSettings& initialReconnect,
                                const ConnectParams& sampleParams,
                                QWidget* parent)
     : QDialog(parent), sampleParams_(sampleParams), theme_(initialTheme) {
@@ -48,7 +53,7 @@ SettingsDialog::SettingsDialog(const TerminalSettings& initial,
     auto* tabs = new QTabWidget(this);
 
     auto* generalPage = new QWidget(tabs);
-    setupGeneralTab(generalPage, initial, initialTransferMode);
+    setupGeneralTab(generalPage, initial, initialTransferMode, initialReconnect);
     tabs->addTab(generalPage, tr("常规"));
 
     auto* themePage = new QWidget(tabs);
@@ -65,7 +70,7 @@ SettingsDialog::SettingsDialog(const TerminalSettings& initial,
     vbox->addWidget(buttons);
 
     connect(buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, this, [this] {
-        emit applyRequested(settings(), transferMode(), themeSettings());
+        emit applyRequested(settings(), transferMode(), themeSettings(), autoReconnectSettings());
     });
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -74,7 +79,8 @@ SettingsDialog::SettingsDialog(const TerminalSettings& initial,
 }
 
 void SettingsDialog::setupGeneralTab(QWidget* page, const TerminalSettings& initial,
-                                     TransferMode initialTransferMode) {
+                                     TransferMode initialTransferMode,
+                                     const AutoReconnectSettings& initialReconnect) {
     auto* form = new QFormLayout(page);
     form->setContentsMargins(12, 12, 12, 12);
 
@@ -91,6 +97,30 @@ void SettingsDialog::setupGeneralTab(QWidget* page, const TerminalSettings& init
     transferHint_->setWordWrap(true);
     transferHint_->setStyleSheet(QStringLiteral("font-size: 11px; opacity: 0.78;"));
     form->addRow(QString(), transferHint_);
+
+    // ---- 自动续连 ----
+    auto* reconnectRow = new QHBoxLayout();
+    autoReconnectCheck_ = new QCheckBox(tr("每隔固定秒数探测连接并自动重连"), page);
+    autoReconnectCheck_->setChecked(initialReconnect.enabled);
+    autoReconnectIntervalSpin_ = new QSpinBox(page);
+    autoReconnectIntervalSpin_->setRange(5, 300);
+    autoReconnectIntervalSpin_->setValue(std::clamp(initialReconnect.intervalSec, 5, 300));
+    autoReconnectIntervalSpin_->setSuffix(tr(" 秒"));
+    autoReconnectIntervalSpin_->setMinimumWidth(84);
+    reconnectRow->addWidget(autoReconnectCheck_);
+    reconnectRow->addSpacing(8);
+    reconnectRow->addWidget(autoReconnectIntervalSpin_);
+    reconnectRow->addStretch(1);
+    form->addRow(tr("自动续连(&R):"), reconnectRow);
+
+    autoReconnectHint_ = new QLabel(
+        tr("检测到连接意外断开后自动重连并恢复当前远端目录；手动断开或点击「停止连接」不会触发重连。"),
+        page);
+    autoReconnectHint_->setWordWrap(true);
+    autoReconnectHint_->setStyleSheet(QStringLiteral("font-size: 11px; opacity: 0.78;"));
+    form->addRow(QString(), autoReconnectHint_);
+
+    connect(autoReconnectCheck_, &QCheckBox::toggled, this, &SettingsDialog::updateUiState);
 
     presetCombo_ = new QComboBox(page);
     presetCombo_->addItem(terminalPresetDisplayName(TerminalPreset::PowerShell),
@@ -335,6 +365,13 @@ TransferMode SettingsDialog::transferMode() const {
     return transferModeFromKey(transferModeCombo_->currentData().toString());
 }
 
+AutoReconnectSettings SettingsDialog::autoReconnectSettings() const {
+    AutoReconnectSettings s;
+    s.enabled = autoReconnectCheck_ != nullptr && autoReconnectCheck_->isChecked();
+    s.intervalSec = autoReconnectIntervalSpin_ != nullptr ? autoReconnectIntervalSpin_->value() : 15;
+    return s;
+}
+
 ThemeSettings SettingsDialog::themeSettings() const {
     ThemeSettings s = theme_;
     s.preset = themePresetFromKey(themePresetCombo_->currentData().toString());
@@ -370,6 +407,11 @@ void SettingsDialog::updateUiState() {
     } else {
         transferHint_->setText(
             tr("内置 libssh SFTP 异步滑窗管道，支持实时字节进度与并发控制。"));
+    }
+
+    const bool reconnectOn = autoReconnectCheck_ != nullptr && autoReconnectCheck_->isChecked();
+    if (autoReconnectIntervalSpin_ != nullptr) {
+        autoReconnectIntervalSpin_->setEnabled(reconnectOn);
     }
 
     const TerminalSettings s = settings();

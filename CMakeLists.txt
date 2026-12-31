@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(ssh-gui-fm
-    VERSION 0.4.0
+    VERSION 0.5.0
     DESCRIPTION "Native cross-platform SSH remote file manager (WinSCP alternative)"
     LANGUAGES CXX)
 

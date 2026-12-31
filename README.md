@@ -4,7 +4,7 @@
 
 轻量、现代的 **SSH / SFTP 远程文件管理器与代码编辑器**——基于 **C++20 + Qt 6 Widgets + libssh** 原生构建。纯本地运行，无需在远程服务器安装任何 agent。
 
-- **当前版本**：`v0.4.0`
+- **当前版本**：`v0.5.0`
 - **当前平台**：Windows 10 / 11 x64（核心层 `src/core` 零 Qt 依赖，保留跨平台演进架构）
 - **许可证**：[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE) — **MIT + No Capture License (`MITNC-1.1`)**，见 [LICENSE](LICENSE)（允许商用、修改与分发；仅排除符合条款所列行为的 AI 实验室，并保留 EU 2019/790 Art. 4(3) TDM 权利）
 
@@ -15,6 +15,7 @@
   - 完整支持 OpenSSH `HostKeyAlias`（兼容含下划线别名，解决同内网 IP 误报 `CHANGED`）
   - 严格 `known_hosts` TOFU 校验与 MITM 硬阻断
   - 多级密码分别持久化至 Windows 凭据管理器（SQLite 不存明文），支持启动自动连接与一键停止连接
+  - **自动续连**（「文件 → 设置 → 常规」，默认 15 秒）：周期探测连接存活（`SessionThread` 状态、`ssh_is_connected` / `ssh_send_ignore` 及空闲期轻量 `sftp_stat(".")` 双向往返），意外断线后自动重连并恢复当前远端目录；遇主机密钥异常或手动断开立即停止重连
 - **文件管理**
   - 左侧可折叠三标签整合栏：`站点管理` / `本地` / `远端`（含滑入/收起动画与内置 HiDPI SVG 矢量图标）
   - 双栏双向拖拽传输、异步 AIO 滑窗并发管道、传输队列进度与失败重试
@@ -68,8 +69,8 @@ C:\Qt\6.11.3\msvc2022_64\bin\windeployqt.exe --release dist\ssh-gui-fm.exe
 ## 运行与发布包
 
 在 GitHub Release 提供两种安装包：
-- **安装版（推荐）**：`ssh-gui-fm-v0.4.0-win64-setup.exe`（Inno Setup，支持开始菜单/桌面快捷方式、干净卸载并保留 `%APPDATA%\ssh-gui-fm\` 配置）
-- **便携版**：`ssh-gui-fm-v0.4.0-win64.zip` 解压后直接双击 `ssh-gui-fm.exe` 即可运行（请保持 `sshfm-askpass.exe` 与 DLL 文件在同一目录）
+- **安装版（推荐）**：`ssh-gui-fm-v0.5.0-win64-setup.exe`（Inno Setup，支持开始菜单/桌面快捷方式、干净卸载并保留 `%APPDATA%\ssh-gui-fm\` 配置）
+- **便携版**：`ssh-gui-fm-v0.5.0-win64.zip` 解压后直接双击 `ssh-gui-fm.exe` 即可运行（请保持 `sshfm-askpass.exe` 与 DLL 文件在同一目录）
 
 ## 安全说明
 

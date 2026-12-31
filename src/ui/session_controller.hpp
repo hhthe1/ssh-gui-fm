@@ -34,7 +34,22 @@
 #include "core/ssh/session_thread.hpp"
 #include "ui/qt_auth_bridge.hpp"
 
+namespace sshfm::core::profile {
+class ProfileStore;
+}
+
 namespace sshfm::ui {
+
+/// 自动续连配置（持久化至 app_settings）
+struct AutoReconnectSettings {
+    bool enabled = true;
+    int intervalSec = 15;  // [5, 300] 秒
+};
+
+AutoReconnectSettings loadAutoReconnectSettings(const core::profile::ProfileStore* store);
+bool saveAutoReconnectSettings(core::profile::ProfileStore* store,
+                               const AutoReconnectSettings& settings,
+                               QString& errorOut);
 
 enum class ConnState { Disconnected, Connecting, Connected };
 
@@ -87,6 +102,15 @@ public:
     void disconnectSession();
 
     bool isSftpReady() const noexcept { return sftpClient_ != nullptr; }
+
+    /// 底层 SessionThread 是否仍在运行（dopoll 遭遇 SSH_ERROR 后会退出循环）
+    bool isSessionThreadAlive() const noexcept;
+
+    /// 异步探测连接是否仍然存活（主线程调用，onDone 经 QueuedConnection 回投主线程）。
+    /// deepSftpProbe=true 时在循环线程额外执行一次轻量 sftp_stat(".") 双向往返，
+    /// 以识别 NAT 断链 / 远端重启等 TCP 半开僵死连接。
+    void probeConnectionAsync(bool deepSftpProbe,
+                              std::function<void(bool alive, QString reason)> onDone);
 
     /// 创建 SftpClient（runBlocking 短事务内 T1.3 创建序列）；onDone 回投主线程。
     /// 仅在 Connected 态内部使用（建连完成回调里）。
@@ -213,6 +237,7 @@ private:
     QString connectedSnapshot_;  // "user@host"（连接参数快照）
     ConnectParams lastParams_;
     int pendingKeepaliveSec_ = 30;
+    bool probeInFlight_ = false;
 };
 
 } // namespace sshfm::ui

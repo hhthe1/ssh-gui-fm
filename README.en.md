@@ -4,7 +4,7 @@
 
 A lightweight, modern **SSH / SFTP remote file manager and code editor**, built natively with **C++20 + Qt 6 Widgets + libssh**. Runs purely locally—no remote agent required.
 
-- **Current Version**: `v0.4.0`
+- **Current Version**: `v0.5.0`
 - **Platform**: Windows 10 / 11 x64 (`src/core` has zero Qt dependency for future cross-platform portability)
 - **License**: [![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE) — **MIT + No Capture License (`MITNC-1.1`)**, see [LICENSE](LICENSE) (commercial use, modification, and distribution allowed; excludes only AI labs meeting the capture criteria and reserves EU 2019/790 Art. 4(3) TDM rights)
 
@@ -15,6 +15,7 @@ A lightweight, modern **SSH / SFTP remote file manager and code editor**, built 
   - Full OpenSSH `HostKeyAlias` support (including aliases with underscores, avoiding false `CHANGED` alerts on shared internal IPs)
   - Strict `known_hosts` TOFU verification and unconditional MITM blocking
   - Per-hop password persistence in Windows Credential Manager (never stored in plaintext SQLite), auto-connect on startup, and one-click cancel connection
+  - **Auto-Reconnect** (**File → Settings → General**, default 15 s): periodically probes connection liveness (`SessionThread` status, `ssh_is_connected` / `ssh_send_ignore`, and lightweight idle `sftp_stat(".")` round-trip), automatically reconnects on unexpected drops, and restores the current remote folder; immediately halts on manual disconnect or host key/MITM warnings
 - **File Management**
   - Collapsible 3-tab left browser sidebar: `Sites` / `Local` / `Remote` (smooth slide animations + built-in HiDPI SVG icons)
   - Bidirectional drag-and-drop transfers, async SFTP AIO sliding-window pipeline, transfer queue progress, cancel, and retry
@@ -71,8 +72,8 @@ powershell -ExecutionPolicy Bypass -File tools\build_installer.ps1
 ## Downloads & Installation
 
 Two packages are published on [GitHub Releases](https://github.com/hhthe1/ssh-gui-fm/releases):
-- **Installer (recommended)**: `ssh-gui-fm-v0.4.0-win64-setup.exe` (Inno Setup; Start Menu / optional desktop shortcut, clean uninstall preserving `%APPDATA%\ssh-gui-fm\`)
-- **Portable**: `ssh-gui-fm-v0.4.0-win64.zip` — extract and run `ssh-gui-fm.exe` (keep `sshfm-askpass.exe` and all DLLs in the same folder)
+- **Installer (recommended)**: `ssh-gui-fm-v0.5.0-win64-setup.exe` (Inno Setup; Start Menu / optional desktop shortcut, clean uninstall preserving `%APPDATA%\ssh-gui-fm\`)
+- **Portable**: `ssh-gui-fm-v0.5.0-win64.zip` — extract and run `ssh-gui-fm.exe` (keep `sshfm-askpass.exe` and all DLLs in the same folder)
 
 ## Security Notes
 

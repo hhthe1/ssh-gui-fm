@@ -664,6 +664,42 @@ If you verified the key change, update known_hosts manually and retry.</translat
     <context>
         <name>sshfm::ui::MainWindow</name>
         <message>
+            <source>会话线程已意外退出</source>
+            <translation>Session thread exited unexpectedly</translation>
+        </message>
+        <message>
+            <source>连接已断开，即将自动重连...</source>
+            <translation>Disconnected, reconnecting shortly...</translation>
+        </message>
+        <message>
+            <source>检测到连接断开（%1），正在准备自动重连...</source>
+            <translation>Connection lost (%1), preparing to reconnect...</translation>
+        </message>
+        <message>
+            <source>正在自动重连... (第 %1 次)</source>
+            <translation>Reconnecting... (attempt %1)</translation>
+        </message>
+        <message>
+            <source>正在自动重连 %1@%2（第 %3 次）...</source>
+            <translation>Reconnecting to %1@%2 (attempt %3)...</translation>
+        </message>
+        <message>
+            <source>连接已断开，%1 秒后自动重连...</source>
+            <translation>Disconnected, reconnecting in %1 s...</translation>
+        </message>
+        <message>
+            <source>已自动重新连接：%1</source>
+            <translation>Reconnected: %1</translation>
+        </message>
+        <message>
+            <source>自动重连失败（第 %1 次），%2 秒后重试</source>
+            <translation>Reconnect failed (attempt %1), retrying in %2 s</translation>
+        </message>
+        <message>
+            <source>自动重连失败（%1），%2 秒后重试</source>
+            <translation>Reconnect failed (%1), retrying in %2 s</translation>
+        </message>
+        <message>
             <source>SSH 隧道自动创建失败</source>
             <translation>SSH Tunnel Auto-Start Failed</translation>
         </message>
@@ -1763,9 +1799,29 @@ Ctrl+S Save  ·  Ctrl+F Find  ·  Ctrl+W Close Tab  ·  Ctrl+Tab Switch Tab  · 
             <source>SessionThread 启动失败</source>
             <translation>Failed to start SessionThread</translation>
         </message>
+        <message>
+            <source>会话线程已退出</source>
+            <translation>Session thread exited</translation>
+        </message>
     </context>
     <context>
         <name>sshfm::ui::SettingsDialog</name>
+        <message>
+            <source>每隔固定秒数探测连接并自动重连</source>
+            <translation>Probe connection periodically and reconnect automatically</translation>
+        </message>
+        <message>
+            <source> 秒</source>
+            <translation> s</translation>
+        </message>
+        <message>
+            <source>自动续连(&amp;R):</source>
+            <translation>Auto-Reconnect (&amp;R):</translation>
+        </message>
+        <message>
+            <source>检测到连接意外断开后自动重连并恢复当前远端目录；手动断开或点击「停止连接」不会触发重连。</source>
+            <translation>Automatically reconnects and restores the current remote folder on unexpected drops. Manual disconnect or clicking Cancel Connect will not reconnect.</translation>
+        </message>
         <message>
             <source>设置</source>
             <translation>Settings</translation>

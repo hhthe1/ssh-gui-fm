@@ -10,11 +10,13 @@
 #include "ui/terminal_launcher.hpp"
 #include "ui/theme.hpp"
 
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
 class QSlider;
+class QSpinBox;
 
 namespace sshfm::ui {
 
@@ -24,21 +26,25 @@ public:
     explicit SettingsDialog(const TerminalSettings& initial,
                             TransferMode initialTransferMode,
                             const ThemeSettings& initialTheme,
+                            const AutoReconnectSettings& initialReconnect,
                             const ConnectParams& sampleParams,
                             QWidget* parent = nullptr);
 
     TerminalSettings settings() const;
     TransferMode transferMode() const;
     ThemeSettings themeSettings() const;
+    AutoReconnectSettings autoReconnectSettings() const;
 
 signals:
     void applyRequested(const TerminalSettings& terminal,
                         TransferMode transferMode,
-                        const ThemeSettings& theme);
+                        const ThemeSettings& theme,
+                        const AutoReconnectSettings& reconnect);
 
 private:
     void setupGeneralTab(QWidget* page, const TerminalSettings& initial,
-                         TransferMode initialTransferMode);
+                         TransferMode initialTransferMode,
+                         const AutoReconnectSettings& initialReconnect);
     void setupThemeTab(QWidget* page, const ThemeSettings& initialTheme);
     void updateUiState();
     void browseExecutable();
@@ -53,6 +59,9 @@ private:
     // 常规页
     QComboBox* transferModeCombo_ = nullptr;
     QLabel* transferHint_ = nullptr;
+    QCheckBox* autoReconnectCheck_ = nullptr;
+    QSpinBox* autoReconnectIntervalSpin_ = nullptr;
+    QLabel* autoReconnectHint_ = nullptr;
     QComboBox* presetCombo_ = nullptr;
     QLineEdit* execEdit_ = nullptr;
     QPushButton* browseBtn_ = nullptr;
